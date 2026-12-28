@@ -79,9 +79,6 @@ export default function AuthScreen({ onAuthenticated }) {
           <div>
             <div className="inline-flex items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight text-zinc-50">SubsPulse</h1>
-              <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                AI
-              </span>
             </div>
             <p className="text-xs text-zinc-400 mt-1">
               Smart multi-currency subscription tracker · PostgreSQL backed
@@ -170,10 +167,10 @@ export default function AuthScreen({ onAuthenticated }) {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={mode === 'register' ? 6 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
                   className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
                 />
               </div>

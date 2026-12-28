@@ -21,17 +21,28 @@ export function verifyPassword(password, storedHash) {
 
 export async function seedDemoUser() {
   if (process.env.SEED_DEMO_USER === 'false') return;
-  const email = (process.env.DEMO_USER_EMAIL || 'demo@subspulse.app').trim().toLowerCase();
-  const password = process.env.DEMO_USER_PASSWORD || 'demo1234';
-  const name = process.env.DEMO_USER_NAME || 'Demo User';
-  const passwordHash = hashPassword(password);
+  const defaults = [
+    {
+      email: (process.env.DEMO_USER_EMAIL || 'demo@subspulse.app').trim().toLowerCase(),
+      password: process.env.DEMO_USER_PASSWORD || 'demo1234',
+      name: process.env.DEMO_USER_NAME || 'Demo User',
+    },
+    {
+      email: 'test@example.com',
+      password: 'test',
+      name: 'Test User',
+    },
+  ];
 
-  await pool.query(
-    `INSERT INTO users (email, name, password_hash, currency)
-     VALUES ($1, $2, $3, 'USD')
-     ON CONFLICT (email) DO NOTHING`,
-    [email, name, passwordHash]
-  );
+  for (const acct of defaults) {
+    const passwordHash = hashPassword(acct.password);
+    await pool.query(
+      `INSERT INTO users (email, name, password_hash, currency)
+       VALUES ($1, $2, $3, 'USD')
+       ON CONFLICT (email) DO NOTHING`,
+      [acct.email, acct.name, passwordHash]
+    );
+  }
 }
 
 export async function createSession(userId) {
