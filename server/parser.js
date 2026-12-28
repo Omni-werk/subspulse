@@ -52,7 +52,9 @@ const UNLIKELY_PATTERNS = [
 function parseAmount(val) {
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   if (!val) return 0;
-  const cleaned = String(val).replace(/GH[S₵]|₵|,|\s/gi, '').replace(/\(([^)]+)\)/, '-$1');
+  const cleaned = String(val)
+    .replace(/GH[S₵]|USD|EUR|GBP|NGN|KES|KSh|ZAR|CAD|AUD|INR|JPY|AED|[$€£₦₵₹¥,\s]/gi, '')
+    .replace(/\(([^)]+)\)/, '-$1');
   const num = parseFloat(cleaned);
   return Number.isFinite(num) ? num : 0;
 }
@@ -129,7 +131,7 @@ export function extractTransactionsFromSpreadsheet(buffer) {
   const descKey = keys.find((k) => /desc|narr|merchant|detail|particular|memo|payee/i.test(k)) || keys[1];
   const debitKey = keys.find((k) => /debit|withdraw|outflow|spent|charge/i.test(k));
   const creditKey = keys.find((k) => /credit|deposit|inflow/i.test(k));
-  const amountKey = keys.find((k) => /amount|value|total|ghs|cedi/i.test(k));
+  const amountKey = keys.find((k) => /amount|value|total|price|usd|eur|gbp|ghs|ngn|kes|zar|cedi/i.test(k));
 
   const txns = [];
   for (const row of rows) {
@@ -289,6 +291,7 @@ export async function analyzeStatementTwoStage({
   filename,
   openRouterKey,
   openRouterModel = DEFAULT_OPENROUTER_MODEL,
+  currency = 'USD',
 }) {
   let rawText = '';
   let extractionMethod = 'spreadsheet';
@@ -305,7 +308,7 @@ export async function analyzeStatementTwoStage({
 
   let warning = null;
 
-  // When OpenRouter key is configured, let the model parse the full extracted text directly
+  // When OpenRouter key is configured on the server, let the model parse the full extracted text
   // so multi-line bank PDF narrations & all pages are understood with high accuracy!
   if (openRouterKey && rawText.trim().length > 20) {
     try {
@@ -314,6 +317,7 @@ export async function analyzeStatementTwoStage({
         filename,
         apiKey: openRouterKey,
         model: openRouterModel,
+        currency,
       });
       return {
         engine: `openrouter:${aiResult.modelUsed}`,
@@ -352,41 +356,37 @@ export async function analyzeStatementTwoStage({
 
 export function getSampleStatementCSV() {
   return [
-    'Date,Narration,Debit (GHS),Credit (GHS),Balance (GHS)',
-    '2026-10-01,SALARY CREDIT OCT 2026,,18500.00,24120.00',
-    '2026-10-02,POS PURCH MTN GH FIBRE BROADBAND ACCRA,395.00,,23725.00',
-    '2026-10-04,VISA POS NETFLIX.COM AMSTERDAM NL,152.40,,23572.60',
-    '2026-10-05,POS MELCOM PLUS NORTH INDUSTRIAL,620.00,,22952.60',
-    '2026-10-07,E-ZEE MULTICHOICE GHANA DSTV COMPACT,295.00,,22657.60',
-    '2026-10-09,VISA POS SPOTIFY AB STOCKHOLM,42.50,,22615.10',
-    '2026-10-11,POS SHELL EAST LEGON FUEL,480.00,,22135.10',
-    '2026-10-12,VISA POS OPENAI *CHATGPT PLUS,318.00,,21817.10',
-    '2026-10-15,POS PIPPAS HEALTH CENTER GYM OSU,450.00,,21367.10',
-    '2026-10-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,48.00,,21319.10',
-    '2026-10-19,BOLT.EU TRIP ACCRA GH,85.00,,21234.10',
-    '2026-10-22,TELECEL GHANA POSTPAID FIBRE,260.00,,20974.10',
-    '2026-10-24,POS SHOPRITE ACCRA MALL,740.00,,20234.10',
-    '2026-10-27,MOMO TRANSFER TO KWAME MENSAH,500.00,,19734.10',
-    '2026-11-01,SALARY CREDIT NOV 2026,,18500.00,38234.10',
-    '2026-11-02,POS PURCH MTN GH FIBRE BROADBAND ACCRA,395.00,,37839.10',
-    '2026-11-04,VISA POS NETFLIX.COM AMSTERDAM NL,154.10,,37685.00',
-    '2026-11-06,POS KFC OSU OXFORD ST,165.00,,37520.00',
-    '2026-11-07,E-ZEE MULTICHOICE GHANA DSTV COMPACT,295.00,,37225.00',
-    '2026-11-09,VISA POS SPOTIFY AB STOCKHOLM,43.00,,37182.00',
-    '2026-11-12,VISA POS OPENAI *CHATGPT PLUS,322.50,,36859.50',
-    '2026-11-15,POS PIPPAS HEALTH CENTER GYM OSU,450.00,,36409.50',
-    '2026-11-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,48.50,,36361.00',
-    '2026-11-22,TELECEL GHANA POSTPAID FIBRE,260.00,,36101.00',
-    '2026-11-25,POS MAXMART 37 ACCRA,510.00,,35591.00',
-    '2026-12-01,SALARY CREDIT DEC 2026,,18500.00,54091.00',
-    '2026-12-02,POS PURCH MTN GH FIBRE BROADBAND ACCRA,395.00,,53696.00',
-    '2026-12-04,VISA POS NETFLIX.COM AMSTERDAM NL,155.00,,53541.00',
-    '2026-12-07,E-ZEE MULTICHOICE GHANA DSTV COMPACT,295.00,,53246.00',
-    '2026-12-09,VISA POS SPOTIFY AB STOCKHOLM,43.20,,53202.80',
-    '2026-12-12,VISA POS OPENAI *CHATGPT PLUS,324.00,,52878.80',
-    '2026-12-15,POS PIPPAS HEALTH CENTER GYM OSU,450.00,,52428.80',
-    '2026-12-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,49.00,,52379.80',
-    '2026-12-21,POS PALACE MALL SPINTEX,890.00,,51489.80',
-    '2026-12-22,TELECEL GHANA POSTPAID FIBRE,260.00,,51229.80',
+    'Date,Narration,Debit,Credit,Balance',
+    '2026-10-01,SALARY DIRECT DEPOSIT OCT 2026,,4800.00,7120.00',
+    '2026-10-02,STARLINK INTERNET AUTOPAY,120.00,,7000.00',
+    '2026-10-04,VISA POS NETFLIX.COM,15.49,,6984.51',
+    '2026-10-05,POS WHOLE FOODS MARKET,112.40,,6872.11',
+    '2026-10-07,GOOGLE *YOUTUBE PREMIUM,13.99,,6858.12',
+    '2026-10-09,VISA POS SPOTIFY AB,11.99,,6846.13',
+    '2026-10-11,POS SHELL FUEL STATION,54.00,,6792.13',
+    '2026-10-12,VISA POS OPENAI *CHATGPT PLUS,20.00,,6772.13',
+    '2026-10-15,POS PULSE FITNESS GYM MEMBERSHIP,49.00,,6723.13',
+    '2026-10-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,2.99,,6720.14',
+    '2026-10-19,UBER TRIP DOWNTOWN,24.50,,6695.64',
+    '2026-10-22,GITHUB PRO SUBSCRIPTION,4.00,,6691.64',
+    '2026-10-27,BANK TRANSFER TO ALEX CHEN,250.00,,6441.64',
+    '2026-11-01,SALARY DIRECT DEPOSIT NOV 2026,,4800.00,11241.64',
+    '2026-11-02,STARLINK INTERNET AUTOPAY,120.00,,11121.64',
+    '2026-11-04,VISA POS NETFLIX.COM,15.49,,11106.15',
+    '2026-11-07,GOOGLE *YOUTUBE PREMIUM,13.99,,11092.16',
+    '2026-11-09,VISA POS SPOTIFY AB,11.99,,11080.17',
+    '2026-11-12,VISA POS OPENAI *CHATGPT PLUS,20.00,,11060.17',
+    '2026-11-15,POS PULSE FITNESS GYM MEMBERSHIP,49.00,,11011.17',
+    '2026-11-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,2.99,,11008.18',
+    '2026-11-22,GITHUB PRO SUBSCRIPTION,4.00,,11004.18',
+    '2026-12-01,SALARY DIRECT DEPOSIT DEC 2026,,4800.00,15804.18',
+    '2026-12-02,STARLINK INTERNET AUTOPAY,120.00,,15684.18',
+    '2026-12-04,VISA POS NETFLIX.COM,15.49,,15668.69',
+    '2026-12-07,GOOGLE *YOUTUBE PREMIUM,13.99,,15654.70',
+    '2026-12-09,VISA POS SPOTIFY AB,11.99,,15642.71',
+    '2026-12-12,VISA POS OPENAI *CHATGPT PLUS,20.00,,15622.71',
+    '2026-12-15,POS PULSE FITNESS GYM MEMBERSHIP,49.00,,15573.71',
+    '2026-12-18,VISA POS APPLE.COM/BILL ICLOUD+ 200GB,2.99,,15570.72',
+    '2026-12-22,GITHUB PRO SUBSCRIPTION,4.00,,15566.72',
   ].join('\n');
 }

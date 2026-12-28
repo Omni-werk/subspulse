@@ -134,7 +134,7 @@ async function extractTextWithMacVision(buffer) {
     throw new Error('Scanned image PDF OCR fallback is only available on macOS.');
   }
 
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cedipulse-ocr-'));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'subspulse-ocr-'));
   const pdfPath = path.join(tmpDir, 'statement.pdf');
   const swiftPath = path.join(tmpDir, 'ocr.swift');
 

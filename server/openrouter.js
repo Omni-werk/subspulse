@@ -1,5 +1,5 @@
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-export const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-4o-mini';
+export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-chat';
 
 const ALLOWED_CATEGORIES = [
   'Streaming',
@@ -17,8 +17,8 @@ async function callOpenRouter({ apiKey, model, systemPrompt, userContent }) {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
-      'HTTP-Referer': 'http://localhost:5173',
-      'X-Title': 'CediPulse Subscription Tracker',
+      'HTTP-Referer': process.env.APP_URL || 'http://localhost:5173',
+      'X-Title': 'SubsPulse Subscription Tracker',
     },
     body: JSON.stringify({
       model: model || DEFAULT_OPENROUTER_MODEL,
@@ -50,35 +50,36 @@ async function callOpenRouter({ apiKey, model, systemPrompt, userContent }) {
 }
 
 /**
- * Full-statement AI extractor via OpenRouter.
+ * Full-statement AI extractor via OpenRouter (configured on backend via env vars).
  * Reads the locally-extracted PDF/spreadsheet text (including multi-line wrapped narrations
  * like "VISA POS PURCHASE\nNETFLIX AT NETFLIX.COM" or "GOOGLE *YOUTUBE PREMIUM"),
  * excludes non-trackable items (bank transfers, POS refunds, reversals, ATM, salary),
- * and returns a clean list of likely & possible subscriptions in GHS.
+ * and returns a clean list of likely & possible subscriptions.
  */
 export async function extractSubscriptionsFromTextWithOpenRouter({
   text,
   filename,
   apiKey,
   model = DEFAULT_OPENROUTER_MODEL,
+  currency = 'USD',
 }) {
   // Lightly mask 10+ digit account numbers before sending
   const sanitizedText = text.replace(/\b\d{10,16}\b/g, '[ACCT]').slice(0, 60000);
 
-  const systemPrompt = `You are an expert financial analyst for Ghanaian bank statements (currency: Ghanaian Cedis, GHS / GH₵).
-You are given raw text extracted from a bank statement PDF or spreadsheet. Bank PDFs often wrap one transaction's description across 2–4 lines (for example: line 1 says "VISA POS PURCHASE 155.00" and line 2 says "NETFLIX AT NETFLIX.COM" or "GOOGLE YOUTUBE PREMIUM").
+  const systemPrompt = `You are an expert financial analyst for personal bank and card statements (user's display currency: ${currency}).
+You are given raw text extracted from a bank statement PDF or spreadsheet. Bank PDFs often wrap one transaction's description across 2–4 lines (for example: line 1 says "VISA POS PURCHASE 15.99" and line 2 says "NETFLIX AT NETFLIX.COM" or "GOOGLE YOUTUBE PREMIUM").
 
 Your job:
 1. Read ALL pages carefully and stitch multi-line transaction descriptions together so you extract the REAL merchant name (never output generic labels like "VISA POS Purchase" when the merchant name like Netflix, YouTube Premium, Spotify, Apple, OpenAI, DSTV, MTN Fibre, etc. appears on the same or adjacent line!).
 2. EXCLUDE non-trackable transactions completely:
-   - Bank transfers (GIP, NIP, ACH, instant transfer, MoMo transfer, P2P transfers)
+   - Bank transfers (wire, ACH, SEPA, GIP, NIP, instant transfer, MoMo transfer, Zelle, Venmo, P2P transfers)
    - POS refunds, reversals, chargebacks
    - Incoming credits, salaries, deposits, interest
    - ATM cash withdrawals, bank fees / SMS alert charges
 3. Group charges from the same merchant across the statement and output every trackable subscription or possible subscription candidate.
 4. For each candidate, set:
-   - "name": Clean, recognizable brand/service name (e.g. "Netflix", "YouTube Premium", "MTN Fibre Broadband", "Spotify", "ChatGPT Plus", "Apple iCloud+", "DSTV")
-   - "amount": Most recent debit amount in GHS (positive number)
+   - "name": Clean, recognizable brand/service name (e.g. "Netflix", "YouTube Premium", "Spotify", "ChatGPT Plus", "Apple iCloud+", "Starlink", "DSTV")
+   - "amount": Most recent debit amount as shown on the statement (positive number)
    - "cadence": "weekly" | "monthly" | "quarterly" | "annual"
    - "category": One of: ${ALLOWED_CATEGORIES.join(', ')}
    - "likelihood": "high" (clear subscription: streaming, telecom/broadband, SaaS/AI, cloud, gym, utilities, insurance, memberships) or "possible" (ambiguous online/card charge that might be a subscription)

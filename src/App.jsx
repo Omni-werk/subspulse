@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Sparkles,
   Plus,
   Search,
@@ -8,48 +9,38 @@ import {
   Play,
   Pencil,
   Trash2,
-  Cpu,
   UploadCloud,
   TrendingUp,
   Layers,
   CheckCircle2,
   FileSpreadsheet,
   LogOut,
+  Globe,
 } from 'lucide-react';
 import CategoryDonut from './components/CategoryDonut.jsx';
 import StatementScannerModal from './components/StatementScannerModal.jsx';
 import AddEditModal from './components/AddEditModal.jsx';
-import SettingsModal from './components/SettingsModal.jsx';
 import BrandLogo from './components/BrandLogo.jsx';
 import AuthScreen from './components/AuthScreen.jsx';
 import {
   CATEGORIES,
   CATEGORY_STYLES,
+  CURRENCIES,
   cadenceLabel,
   daysUntil,
-  formatGHS,
+  formatCurrency,
   formatShortDate,
-  getInitials,
-  toAnnualGHS,
-  toMonthlyGHS,
+  toAnnualAmount,
+  toMonthlyAmount,
 } from './lib/format.js';
-
-const OPENROUTER_KEY_STORAGE = 'cedipulse_openrouter_key';
-const OPENROUTER_MODEL_STORAGE = 'cedipulse_openrouter_model';
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [subscriptions, setSubscriptions] = useState([]);
   const [lastScanMeta, setLastScanMeta] = useState(null);
-
-  const [openRouterKey, setOpenRouterKey] = useState(
-    () => localStorage.getItem(OPENROUTER_KEY_STORAGE) || ''
-  );
-  const [openRouterModel, setOpenRouterModel] = useState(
-    () => localStorage.getItem(OPENROUTER_MODEL_STORAGE) || 'openai/gpt-4o-mini'
-  );
-  const [hasServerKey, setHasServerKey] = useState(false);
+  const [scanQuota, setScanQuota] = useState(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
 
   const [billingView, setBillingView] = useState('monthly'); // monthly | annual
   const [statusFilter, setStatusFilter] = useState('all'); // all | active | paused
@@ -60,8 +51,9 @@ export default function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [addEditOpen, setAddEditOpen] = useState(false);
   const [editingSub, setEditingSub] = useState(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState(null);
+
+  const currency = user?.currency || 'USD';
 
   async function loadUserData() {
     try {
@@ -74,6 +66,7 @@ export default function App() {
       if (res.ok) {
         setSubscriptions(data.subscriptions || []);
         setLastScanMeta(data.lastScanMeta || null);
+        if (data.scanQuota) setScanQuota(data.scanQuota);
       }
     } catch {}
   }
@@ -83,10 +76,7 @@ export default function App() {
       fetch('/api/health').then((r) => r.json()).catch(() => ({})),
       fetch('/api/auth/me').then((r) => (r.ok ? r.json() : { user: null })).catch(() => ({ user: null })),
     ]).then(([health, me]) => {
-      setHasServerKey(Boolean(health.hasServerOpenRouterKey));
-      if (health.defaultModel && !localStorage.getItem(OPENROUTER_MODEL_STORAGE)) {
-        setOpenRouterModel(health.defaultModel);
-      }
+      setAiEnabled(Boolean(health.aiEnabled));
       if (me.user) {
         setUser(me.user);
       }
@@ -100,8 +90,9 @@ export default function App() {
     } else {
       setSubscriptions([]);
       setLastScanMeta(null);
+      setScanQuota(null);
     }
-  }, [user]);
+  }, [user?.id]);
 
   function showToast(msg) {
     setToast(msg);
@@ -113,19 +104,23 @@ export default function App() {
     setUser(null);
     setSubscriptions([]);
     setLastScanMeta(null);
+    setScanQuota(null);
   }
 
-  function handleSaveSettings({ apiKey: newKey, model: newModel }) {
-    setOpenRouterKey(newKey);
-    setOpenRouterModel(newModel);
-    if (newKey) localStorage.setItem(OPENROUTER_KEY_STORAGE, newKey);
-    else localStorage.removeItem(OPENROUTER_KEY_STORAGE);
-    localStorage.setItem(OPENROUTER_MODEL_STORAGE, newModel);
-    showToast(
-      newKey
-        ? `OpenRouter saved (${newModel}).`
-        : 'OpenRouter key cleared — using local offline engine.'
-    );
+  async function handleCurrencyChange(nextCurrency) {
+    setUser((prev) => (prev ? { ...prev, currency: nextCurrency } : prev));
+    try {
+      const res = await fetch('/api/user/currency', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currency: nextCurrency }),
+      });
+      if (res.ok) {
+        showToast(`Display currency updated to ${nextCurrency}.`);
+      }
+    } catch {
+      showToast('Could not save currency preference.');
+    }
   }
 
   async function handleImport(newSubs, statementPeriod) {
@@ -149,8 +144,8 @@ export default function App() {
       }
       showToast(
         data.addedCount > 0
-          ? `Saved ${data.addedCount} subscription${data.addedCount === 1 ? '' : 's'} to PostgreSQL.`
-          : 'Updated existing subscriptions in PostgreSQL.'
+          ? `Saved ${data.addedCount} subscription${data.addedCount === 1 ? '' : 's'}.`
+          : 'Updated existing subscriptions.'
       );
     } catch {
       showToast('Network error while importing subscriptions.');
@@ -208,8 +203,8 @@ export default function App() {
   const stats = useMemo(() => {
     const active = subscriptions.filter((s) => s.status !== 'paused');
     const paused = subscriptions.length - active.length;
-    const monthlyTotal = active.reduce((sum, s) => sum + toMonthlyGHS(s.amount, s.cadence), 0);
-    const annualTotal = active.reduce((sum, s) => sum + toAnnualGHS(s.amount, s.cadence), 0);
+    const monthlyTotal = active.reduce((sum, s) => sum + toMonthlyAmount(s.amount, s.cadence), 0);
+    const annualTotal = active.reduce((sum, s) => sum + toAnnualAmount(s.amount, s.cadence), 0);
 
     const upcoming7 = active.filter((s) => {
       const d = daysUntil(s.nextBillingDate);
@@ -246,20 +241,18 @@ export default function App() {
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === 'amount-desc') return toMonthlyGHS(b.amount, b.cadence) - toMonthlyGHS(a.amount, a.cadence);
-        if (sortBy === 'amount-asc') return toMonthlyGHS(a.amount, a.cadence) - toMonthlyGHS(b.amount, b.cadence);
+        if (sortBy === 'amount-desc') return toMonthlyAmount(b.amount, b.cadence) - toMonthlyAmount(a.amount, a.cadence);
+        if (sortBy === 'amount-asc') return toMonthlyAmount(a.amount, a.cadence) - toMonthlyAmount(b.amount, b.cadence);
         if (sortBy === 'renewal-asc') return (a.nextBillingDate || '').localeCompare(b.nextBillingDate || '');
         if (sortBy === 'name-asc') return a.name.localeCompare(b.name);
         return 0;
       });
   }, [subscriptions, statusFilter, categoryFilter, searchQuery, sortBy]);
 
-  const aiReady = Boolean(openRouterKey || hasServerKey);
-
   if (!authChecked) {
     return (
       <div className="min-h-screen bg-[#090B10] text-zinc-400 flex items-center justify-center text-xs">
-        Loading CediPulse...
+        Loading SubsPulse...
       </div>
     );
   }
@@ -283,39 +276,41 @@ export default function App() {
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#090B10]/85 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-zinc-950 font-bold text-sm shadow-lg shadow-emerald-500/20">
-              ₵
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-zinc-950 shadow-lg shadow-emerald-500/20">
+              <Activity className="w-5 h-5 stroke-[2.5]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-base font-bold tracking-tight text-zinc-50">
-                  CediPulse
+                  SubsPulse
                 </span>
                 <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                  GHS
+                  {currency}
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 hidden sm:block">
-                AI Subscription Tracker for Ghanaian Cedis
+                Multi-Currency Subscription Tracker
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-zinc-300 transition-colors cursor-pointer"
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  aiReady ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-sky-400'
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {aiReady ? 'OpenRouter AI' : 'Local OCR'}
-              </span>
-              <Cpu className="w-3.5 h-3.5 sm:hidden" />
-            </button>
+          <div className="flex items-center gap-2">
+            {/* Currency Selector */}
+            <div className="relative flex items-center">
+              <Globe className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="Select currency"
+                value={currency}
+                onChange={(e) => handleCurrencyChange(e.target.value)}
+                className="pl-7 pr-2.5 py-1.5 rounded-xl text-xs font-mono-num font-medium border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-zinc-200 focus:outline-none focus:border-emerald-400 transition-colors cursor-pointer"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code} className="bg-[#0F131C] text-zinc-100">
+                    {c.code} ({c.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <button
               onClick={() => {
@@ -365,7 +360,7 @@ export default function App() {
           <section className="rounded-3xl border border-white/[0.08] bg-gradient-to-b from-[#121722] to-[#0D1018] p-8 sm:p-12 text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium">
               <Sparkles className="w-3.5 h-3.5" />
-              PDF OCR &amp; Spreadsheet Intelligence · Ghanaian Cedis (GH₵)
+              Statement Scanner · Multi-Currency ({currency})
             </div>
 
             <div className="max-w-xl mx-auto space-y-2.5">
@@ -373,7 +368,7 @@ export default function App() {
                 Find every running subscription hiding in your bank statement.
               </h1>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Upload any bank statement (PDF, passworded PDF, Excel, or CSV). CediPulse scans the debits inside, surfaces likely and possible subscriptions in GH₵, and lets you pick exactly which ones to import.
+                Upload any bank or card statement (PDF, passworded PDF, Excel, or CSV). SubsPulse scans the debits inside, surfaces likely and possible subscriptions, and lets you pick exactly which ones to track.
               </p>
             </div>
 
@@ -402,17 +397,17 @@ export default function App() {
                 {
                   icon: UploadCloud,
                   title: '1. Drop Any Statement',
-                  desc: 'PDF (including passworded bank PDFs) or CSV/XLSX from GCB, Stanbic, Ecobank, Fidelity & MoMo — any date range.',
+                  desc: 'PDF (including passworded bank PDFs), CSV, or Excel from any bank or card provider — up to 1 scan per day.',
                 },
                 {
                   icon: Sparkles,
-                  title: '2. Surface Candidate Subs',
-                  desc: 'Extracts debits locally and flags likely subscriptions plus other possible charges (with optional OpenRouter AI cleanup).',
+                  title: '2. Automatic Detection',
+                  desc: 'SubsPulse extracts debits from your statement and surfaces likely recurring subscriptions automatically.',
                 },
                 {
                   icon: CalendarClock,
-                  title: '3. Select & Track Renewals',
-                  desc: 'Pick exactly which subscriptions to import, edit amounts or cycles, and track upcoming GH₵ renewals.',
+                  title: '3. Track in Your Currency',
+                  desc: 'Switch currencies anytime, edit amounts or cycles, and stay ahead of upcoming renewals.',
                 },
               ].map((item) => (
                 <div
@@ -461,12 +456,15 @@ export default function App() {
                 </div>
                 <div className="mt-3">
                   <div className="text-2xl font-bold font-mono-num tracking-tight text-zinc-50">
-                    {formatGHS(billingView === 'monthly' ? stats.monthlyTotal : stats.annualTotal)}
+                    {formatCurrency(
+                      billingView === 'monthly' ? stats.monthlyTotal : stats.annualTotal,
+                      currency
+                    )}
                   </div>
                   <div className="text-[11px] text-zinc-400 mt-1 font-mono-num">
                     {billingView === 'monthly'
-                      ? `${formatGHS(stats.annualTotal)} / year`
-                      : `${formatGHS(stats.monthlyTotal)} / month`}
+                      ? `${formatCurrency(stats.annualTotal, currency)} / year`
+                      : `${formatCurrency(stats.monthlyTotal, currency)} / month`}
                   </div>
                 </div>
               </div>
@@ -497,7 +495,7 @@ export default function App() {
                 </div>
                 <div className="mt-3">
                   <div className="text-2xl font-bold font-mono-num text-zinc-50">
-                    {formatGHS(stats.upcoming7Total)}
+                    {formatCurrency(stats.upcoming7Total, currency)}
                   </div>
                   <div className="text-[11px] text-zinc-400 mt-1">
                     {stats.upcoming7Count} renewal{stats.upcoming7Count === 1 ? '' : 's'} coming up
@@ -528,7 +526,7 @@ export default function App() {
                         onClick={() => setScannerOpen(true)}
                         className="text-[11px] text-emerald-400 hover:text-emerald-300 mt-1 font-medium cursor-pointer"
                       >
-                        Import 3-month statement →
+                        Scan bank statement →
                       </button>
                     </>
                   )}
@@ -539,7 +537,7 @@ export default function App() {
             {/* Analytics Row */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-6">
-                <CategoryDonut subscriptions={subscriptions} />
+                <CategoryDonut subscriptions={subscriptions} currency={currency} />
               </div>
 
               {/* Upcoming Renewals Timeline */}
@@ -559,7 +557,6 @@ export default function App() {
                 ) : (
                   <div className="space-y-2 overflow-y-auto max-h-56 pr-1">
                     {stats.upcoming30.slice(0, 6).map((sub) => {
-                      const catStyle = CATEGORY_STYLES[sub.category] || CATEGORY_STYLES.Other;
                       const badgeText =
                         sub.days < 0
                           ? 'Due'
@@ -597,7 +594,7 @@ export default function App() {
                               {badgeText}
                             </span>
                             <span className="text-xs font-semibold font-mono-num text-zinc-100 w-24 text-right">
-                              {formatGHS(sub.amount)}
+                              {formatCurrency(sub.amount, currency)}
                             </span>
                           </div>
                         </div>
@@ -660,8 +657,8 @@ export default function App() {
                     onChange={(e) => setSortBy(e.target.value)}
                     className="px-2.5 py-1.5 text-xs rounded-xl bg-[#090B10] border border-white/[0.08] text-zinc-300 focus:outline-none focus:border-emerald-400"
                   >
-                    <option value="amount-desc">Highest GH₵</option>
-                    <option value="amount-asc">Lowest GH₵</option>
+                    <option value="amount-desc">Highest Spend</option>
+                    <option value="amount-asc">Lowest Spend</option>
                     <option value="renewal-asc">Next Renewal</option>
                     <option value="name-asc">Name (A–Z)</option>
                   </select>
@@ -698,13 +695,7 @@ export default function App() {
                               >
                                 {sub.category}
                               </span>
-                              {sub.source === 'ai-ocr' && (
-                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
-                                  <Sparkles className="w-2.5 h-2.5" />
-                                  AI OCR
-                                </span>
-                              )}
-                              {sub.source === 'statement-scan' && (
+                              {(sub.source === 'ai-ocr' || sub.source === 'statement-scan') && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-300">
                                   Statement
                                 </span>
@@ -734,10 +725,10 @@ export default function App() {
                         <div className="flex items-center gap-4 shrink-0 ml-auto">
                           <div className="text-right">
                             <div className="text-sm font-semibold font-mono-num text-zinc-50">
-                              {formatGHS(sub.amount)}
+                              {formatCurrency(sub.amount, currency)}
                             </div>
                             <div className="text-[11px] font-mono-num text-zinc-500">
-                              {formatGHS(toAnnualGHS(sub.amount, sub.cadence))}/yr
+                              {formatCurrency(toAnnualAmount(sub.amount, sub.cadence), currency)}/yr
                             </div>
                           </div>
 
@@ -783,29 +774,21 @@ export default function App() {
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onImport={handleImport}
-        openRouterKey={openRouterKey}
-        openRouterModel={openRouterModel}
-        hasServerKey={hasServerKey}
-        onOpenSettings={() => setSettingsOpen(true)}
+        currency={currency}
+        aiEnabled={aiEnabled}
+        scanQuota={scanQuota}
+        onQuotaUpdate={setScanQuota}
       />
 
       <AddEditModal
         open={addEditOpen}
         initial={editingSub}
+        currency={currency}
         onClose={() => {
           setAddEditOpen(false);
           setEditingSub(null);
         }}
         onSave={handleSaveSub}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        apiKey={openRouterKey}
-        model={openRouterModel}
-        onSaveSettings={handleSaveSettings}
-        hasServerKey={hasServerKey}
       />
     </div>
   );

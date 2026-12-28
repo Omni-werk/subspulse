@@ -12,35 +12,46 @@ import {
   Download,
   Cpu,
   Calendar,
-  KeyRound,
   Lock,
   Eye,
   EyeOff,
+  Clock,
 } from 'lucide-react';
 import {
   CATEGORIES,
   CATEGORY_STYLES,
   cadenceLabel,
-  formatGHS,
+  formatCurrency,
   formatShortDate,
 } from '../lib/format.js';
 import BrandLogo from './BrandLogo.jsx';
 
 const SCAN_STEPS = [
   'Unlocking & reading bank statement locally',
-  'Extracting GHS debit lines (PDF text / Vision OCR)',
+  'Extracting debit transactions (PDF text / Vision OCR)',
   'Identifying likely & possible subscriptions',
   'Categorizing & preparing candidates for review',
 ];
+
+function formatResetTime(isoDate) {
+  if (!isoDate) return 'in 24 hours';
+  const ms = new Date(isoDate).getTime() - Date.now();
+  if (ms <= 0) return 'shortly';
+  const totalMinutes = Math.ceil(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0) return `in ${hours}h ${mins}m`;
+  return `in ${mins}m`;
+}
 
 export default function StatementScannerModal({
   open,
   onClose,
   onImport,
-  openRouterKey,
-  openRouterModel,
-  hasServerKey,
-  onOpenSettings,
+  currency = 'USD',
+  aiEnabled = false,
+  scanQuota = null,
+  onQuotaUpdate,
 }) {
   const fileInputRef = useRef(null);
   const [dragActive, setDragActive] = useState(false);
@@ -51,7 +62,6 @@ export default function StatementScannerModal({
   const [pdfPassword, setPdfPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(null);
-  const [needsApiKey, setNeedsApiKey] = useState(false);
   const [scanResult, setScanResult] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [drafts, setDrafts] = useState([]);
@@ -59,6 +69,8 @@ export default function StatementScannerModal({
   const [expandedEvidence, setExpandedEvidence] = useState(new Set());
 
   if (!open) return null;
+
+  const limitReached = scanQuota && scanQuota.remaining <= 0;
 
   function resetModal() {
     setStage('upload');
@@ -68,7 +80,6 @@ export default function StatementScannerModal({
     setPdfPassword('');
     setShowPassword(false);
     setError(null);
-    setNeedsApiKey(false);
     setScanResult(null);
     setSelectedIds(new Set());
     setDrafts([]);
@@ -99,15 +110,13 @@ export default function StatementScannerModal({
     setScanResult(data);
     setDrafts(subs);
     setSelectedIds(new Set(recommendedIds));
-    // If nothing was auto-recommended (e.g. short statement with unfamiliar merchants), show all right away
     setReviewFilter(recommendedIds.length > 0 ? 'recommended' : 'all');
     setStage('review');
   }
 
   async function processFile(file, password = '') {
-    if (!file) return;
+    if (!file || limitReached) return;
     setError(null);
-    setNeedsApiKey(false);
     setFileName(file.name);
     setPendingFile(file);
     setStage('scanning');
@@ -118,17 +127,16 @@ export default function StatementScannerModal({
       formData.append('statement', file);
       if (password) formData.append('password', password);
 
-      const headers = {};
-      if (openRouterKey) headers['x-openrouter-api-key'] = openRouterKey;
-      if (openRouterModel) headers['x-openrouter-model'] = openRouterModel;
-
       const res = await fetch('/api/analyze-statement', {
         method: 'POST',
-        headers,
         body: formData,
       });
       const data = await res.json();
       stopTicker();
+
+      if (data.scanQuota && onQuotaUpdate) {
+        onQuotaUpdate(data.scanQuota);
+      }
 
       if (!res.ok) {
         if (data.code === 'PDF_PASSWORD_REQUIRED' || data.code === 'PDF_INVALID_PASSWORD') {
@@ -138,7 +146,6 @@ export default function StatementScannerModal({
         }
         setStage('upload');
         setError(data.error || 'Could not parse statement.');
-        setNeedsApiKey(data.code === 'API_KEY_REQUIRED_FOR_PDF');
         return;
       }
 
@@ -153,16 +160,12 @@ export default function StatementScannerModal({
 
   async function runSampleScan() {
     setError(null);
-    setNeedsApiKey(false);
-    setFileName('ghana-3month-statement-sample.csv');
+    setFileName('subspulse-statement-sample.csv');
     setStage('scanning');
     const stopTicker = startProgressTicker();
 
     try {
-      const headers = {};
-      if (openRouterKey) headers['x-openrouter-api-key'] = openRouterKey;
-      if (openRouterModel) headers['x-openrouter-model'] = openRouterModel;
-      const res = await fetch('/api/analyze-sample', { method: 'POST', headers });
+      const res = await fetch('/api/analyze-sample', { method: 'POST' });
       const data = await res.json();
       stopTicker();
 
@@ -175,7 +178,7 @@ export default function StatementScannerModal({
     } catch (err) {
       stopTicker();
       setStage('upload');
-      setError(err.message || 'Could not connect to the local parser server.');
+      setError(err.message || 'Could not connect to the parser server.');
     }
   }
 
@@ -214,8 +217,6 @@ export default function StatementScannerModal({
     handleClose();
   }
 
-  const aiReady = Boolean(openRouterKey || hasServerKey);
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
       <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-white/[0.1] bg-[#0F131C] shadow-2xl overflow-hidden">
@@ -230,7 +231,7 @@ export default function StatementScannerModal({
                 Statement Scanner
               </h2>
               <p className="text-xs text-zinc-400">
-                Upload any bank statement (PDF or spreadsheet) to find possible GH₵ subscriptions and pick what to import
+                Upload a bank or card statement (PDF or spreadsheet) to detect recurring subscriptions
               </p>
             </div>
           </div>
@@ -246,50 +247,47 @@ export default function StatementScannerModal({
         <div className="flex-1 overflow-y-auto p-6">
           {stage === 'upload' && (
             <div className="space-y-5">
-              {/* AI Engine status banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                <div className="flex items-center gap-2.5 text-xs">
-                  <Cpu className={`w-4 h-4 ${aiReady ? 'text-emerald-400' : 'text-sky-400'}`} />
-                  {aiReady ? (
-                    <span className="text-zinc-200">
-                      <strong className="text-emerald-300">Local PDF/OCR + OpenRouter active</strong> ({openRouterModel}) — only recurring merchants sent for categorization
+              {/* Daily Quota status banner */}
+              {scanQuota && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="flex items-center gap-2 text-xs text-zinc-300">
+                    <Clock className={`w-4 h-4 ${limitReached ? 'text-amber-400' : 'text-emerald-400'}`} />
+                    <span>
+                      Daily statement scan quota ({scanQuota.limit} per 24 hours)
                     </span>
-                  ) : (
-                    <span className="text-zinc-300">
-                      <strong className="text-sky-300">100% Local PDF/OCR Engine active</strong> — works offline on PDFs &amp; Excel. Optional: add an OpenRouter key for AI categorization.
-                    </span>
-                  )}
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+                      limitReached
+                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                        : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                    }`}
+                  >
+                    {limitReached
+                      ? `Limit reached · resets ${formatResetTime(scanQuota.nextAvailableAt)}`
+                      : `${scanQuota.remaining} of ${scanQuota.limit} daily scan left`}
+                  </span>
                 </div>
-                <button
-                  onClick={() => {
-                    handleClose();
-                    onOpenSettings();
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {aiReady ? 'Model Settings' : 'Add OpenRouter Key'}
-                </button>
-              </div>
+              )}
+
+              {limitReached && (
+                <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-amber-100">
+                      Daily statement scan limit reached ({scanQuota.limit} per 24 hours)
+                    </p>
+                    <p className="text-amber-200/80">
+                      Each account is limited to {scanQuota.limit} statement upload per day. Your next scan unlocks {formatResetTime(scanQuota.nextAvailableAt)}. You can still add subscriptions manually or test the sample statement below.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {error && (
                 <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-200 text-xs">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-                  <div className="space-y-2">
-                    <p>{error}</p>
-                    {needsApiKey && (
-                      <button
-                        onClick={() => {
-                          handleClose();
-                          onOpenSettings();
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-medium cursor-pointer"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Configure Gemini API Key
-                      </button>
-                    )}
-                  </div>
+                  <p>{error}</p>
                 </div>
               )}
 
@@ -297,25 +295,31 @@ export default function StatementScannerModal({
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setDragActive(true);
+                  if (!limitReached) setDragActive(true);
                 }}
                 onDragLeave={() => setDragActive(false)}
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragActive(false);
+                  if (limitReached) return;
                   const file = e.dataTransfer.files?.[0];
                   if (file) processFile(file);
                 }}
-                onClick={() => fileInputRef.current?.click()}
-                className={`group relative rounded-2xl border-2 border-dashed p-10 text-center transition-all cursor-pointer ${
-                  dragActive
-                    ? 'border-emerald-400 bg-emerald-500/10'
-                    : 'border-white/[0.12] bg-white/[0.02] hover:border-emerald-500/50 hover:bg-white/[0.04]'
+                onClick={() => {
+                  if (!limitReached) fileInputRef.current?.click();
+                }}
+                className={`group relative rounded-2xl border-2 border-dashed p-10 text-center transition-all ${
+                  limitReached
+                    ? 'border-white/[0.08] bg-white/[0.01] opacity-50 cursor-not-allowed'
+                    : dragActive
+                    ? 'border-emerald-400 bg-emerald-500/10 cursor-pointer'
+                    : 'border-white/[0.12] bg-white/[0.02] hover:border-emerald-500/50 hover:bg-white/[0.04] cursor-pointer'
                 }`}
               >
                 <input
                   ref={fileInputRef}
                   type="file"
+                  disabled={limitReached}
                   accept=".pdf,.csv,.xlsx,.xls,.ods"
                   className="hidden"
                   onChange={(e) => {
@@ -328,10 +332,16 @@ export default function StatementScannerModal({
                   <UploadCloud className="w-7 h-7" />
                 </div>
                 <p className="text-sm font-semibold text-zinc-100">
-                  Drop your bank statement here, or <span className="text-emerald-400">browse</span>
+                  {limitReached ? (
+                    'Daily scan limit reached'
+                  ) : (
+                    <>
+                      Drop your bank statement here, or <span className="text-emerald-400">browse</span>
+                    </>
+                  )}
                 </p>
                 <p className="text-xs text-zinc-400 mt-1.5 max-w-md mx-auto">
-                  Works on any period (1 week, 1 month, 3 months) from GCB, Ecobank, Stanbic, Fidelity, Absa, CalBank, or MTN MoMo in Ghanaian Cedis (GH₵).
+                  Works on any period (1 week, 1 month, 3 months) from any bank or card provider in your selected currency ({currency}).
                 </p>
                 <div className="flex items-center justify-center gap-3 mt-5">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.05] text-[11px] text-zinc-300 border border-white/[0.07]">
@@ -352,12 +362,12 @@ export default function StatementScannerModal({
               {/* Sample Statement CTA */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.07]">
                 <div className="text-xs text-zinc-400">
-                  Want to test the recurring detector right away?
+                  Want to test the recurring detector without using your daily scan?
                 </div>
                 <div className="flex items-center gap-2.5">
                   <a
                     href="/api/sample-statement"
-                    download="ghana-3month-statement-sample.csv"
+                    download="subspulse-statement-sample.csv"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -393,7 +403,7 @@ export default function StatementScannerModal({
                   Unlock Password-Protected PDF
                 </h3>
                 <p className="text-xs text-zinc-400">
-                  <span className="font-mono-num text-zinc-200">{fileName}</span> is encrypted. Ghanaian bank statements usually use your account number, Ghana Card ID, or date of birth.
+                  <span className="font-mono-num text-zinc-200">{fileName}</span> is encrypted. Bank statements usually use your account number, ID number, or date of birth.
                 </p>
               </div>
 
@@ -429,7 +439,7 @@ export default function StatementScannerModal({
                   </button>
                 </div>
                 <p className="text-[11px] text-zinc-500 mt-1.5">
-                  Decrypted locally in memory on your machine — password is never saved.
+                  Decrypted in memory — your password is never saved, and failed unlocks do not count against your daily scan limit.
                 </p>
               </div>
 
@@ -463,7 +473,7 @@ export default function StatementScannerModal({
                   Analyzing {fileName}
                 </h3>
                 <p className="text-xs text-zinc-400">
-                  Identifying recurring GH₵ subscriptions and filtering out one-off spending...
+                  Identifying recurring subscriptions and filtering out one-off spending...
                 </p>
               </div>
 
@@ -509,7 +519,7 @@ export default function StatementScannerModal({
                   <div className="text-[11px] text-zinc-400">Statement Period</div>
                   <div className="text-xs font-semibold text-zinc-100 mt-1 flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    {scanResult.statementPeriod?.monthsCovered || 3} months
+                    {scanResult.statementPeriod?.monthsCovered || 1} month{scanResult.statementPeriod?.monthsCovered === 1 ? '' : 's'}
                   </div>
                 </div>
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3">
@@ -526,15 +536,13 @@ export default function StatementScannerModal({
                   </div>
                 </div>
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3">
-                  <div className="text-[11px] text-zinc-400">Pipeline</div>
-                  <div className="text-xs font-semibold text-zinc-200 mt-1 truncate" title={scanResult.engine}>
-                    {scanResult.aiModelUsed
-                      ? `OpenRouter (${scanResult.aiModelUsed.split('/').pop()})`
-                      : scanResult.extractionMethod === 'macos-vision-ocr'
-                      ? 'macOS Vision OCR'
+                  <div className="text-[11px] text-zinc-400">Source</div>
+                  <div className="text-xs font-semibold text-zinc-200 mt-1 truncate">
+                    {scanResult.extractionMethod === 'macos-vision-ocr'
+                      ? 'PDF (OCR)'
                       : scanResult.extractionMethod === 'pdfjs-text'
-                      ? 'Local PDF Engine'
-                      : 'Local Pattern Engine'}
+                      ? 'PDF Statement'
+                      : 'Spreadsheet'}
                   </div>
                 </div>
               </div>
@@ -699,7 +707,7 @@ export default function StatementScannerModal({
                             </select>
                             <div className="text-right">
                               <div className="text-sm font-semibold font-mono-num text-zinc-100">
-                                {formatGHS(sub.amount)}
+                                {formatCurrency(sub.amount, currency)}
                               </div>
                               <div className="text-[10px] text-zinc-500">/{sub.cadence}</div>
                             </div>
@@ -709,7 +717,7 @@ export default function StatementScannerModal({
                         {expanded && sub.evidence?.length > 0 && (
                           <div className="px-4 pb-3.5 pt-1 border-t border-white/[0.06] bg-black/20 rounded-b-xl">
                             <div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-2">
-                              Matched 3-Month Statement Lines
+                              Matched Statement Lines
                             </div>
                             <div className="space-y-1.5">
                               {sub.evidence.map((ev, i) => (
@@ -722,7 +730,7 @@ export default function StatementScannerModal({
                                     {ev.narration}
                                   </span>
                                   <span className="text-zinc-100 shrink-0">
-                                    {formatGHS(ev.amount)}
+                                    {formatCurrency(ev.amount, currency)}
                                   </span>
                                 </div>
                               ))}
@@ -746,7 +754,7 @@ export default function StatementScannerModal({
               onClick={resetModal}
               className="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
-              Scan Another File
+              Back
             </button>
             <button
               type="button"

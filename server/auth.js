@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { pool } from './db.js';
 
-export const SESSION_COOKIE = 'cedipulse_session';
+export const SESSION_COOKIE = 'subspulse_session';
 const SESSION_DAYS = 30;
 
 export function hashPassword(password) {
@@ -17,6 +17,32 @@ export function verifyPassword(password, storedHash) {
   const storedBuf = Buffer.from(keyHex, 'hex');
   if (derived.length !== storedBuf.length) return false;
   return crypto.timingSafeEqual(derived, storedBuf);
+}
+
+export async function seedDemoUser() {
+  if (process.env.SEED_DEMO_USER === 'false') return;
+  const defaults = [
+    {
+      email: (process.env.DEMO_USER_EMAIL || 'demo@subspulse.app').trim().toLowerCase(),
+      password: process.env.DEMO_USER_PASSWORD || 'demo1234',
+      name: process.env.DEMO_USER_NAME || 'Demo User',
+    },
+    {
+      email: 'test@example.com',
+      password: 'test',
+      name: 'Test User',
+    },
+  ];
+
+  for (const acct of defaults) {
+    const passwordHash = hashPassword(acct.password);
+    await pool.query(
+      `INSERT INTO users (email, name, password_hash, currency)
+       VALUES ($1, $2, $3, 'USD')
+       ON CONFLICT (email) DO NOTHING`,
+      [acct.email, acct.name, passwordHash]
+    );
+  }
 }
 
 export async function createSession(userId) {
@@ -48,7 +74,7 @@ export async function getUserFromRequest(req) {
   if (!token) return null;
 
   const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.name, u.created_at
+    `SELECT u.id, u.email, u.name, u.currency, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = $1 AND s.expires_at > NOW()`,

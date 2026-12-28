@@ -1,23 +1,29 @@
 import React, { useState } from 'react';
-import { Lock, Mail, User, ArrowRight, AlertCircle, Database } from 'lucide-react';
+import {
+  Activity,
+  Lock,
+  Mail,
+  User,
+  ArrowRight,
+  AlertCircle,
+  Globe,
+} from 'lucide-react';
+import { CURRENCIES } from '../lib/format.js';
 
 export default function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('login'); // login | register
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [currency, setCurrency] = useState('USD');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  async function submitAuth({ authMode, payload }) {
     setError(null);
     setLoading(true);
     try {
-      const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login';
-      const payload =
-        mode === 'register' ? { name, email, password } : { email, password };
-
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -36,6 +42,15 @@ export default function AuthScreen({ onAuthenticated }) {
     }
   }
 
+  function handleSubmit(e) {
+    e.preventDefault();
+    const payload =
+      mode === 'register'
+        ? { name, email, password, currency }
+        : { email, password };
+    submitAuth({ authMode: mode, payload });
+  }
+
   return (
     <div className="min-h-screen bg-[#090B10] text-zinc-100 flex items-center justify-center p-4">
       <div
@@ -49,18 +64,15 @@ export default function AuthScreen({ onAuthenticated }) {
       <div className="relative w-full max-w-md space-y-6">
         {/* Brand */}
         <div className="text-center space-y-3">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-zinc-950 font-bold text-xl shadow-xl shadow-emerald-500/20">
-            ₵
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-zinc-950 shadow-xl shadow-emerald-500/20">
+            <Activity className="w-6 h-6 stroke-[2.5]" />
           </div>
           <div>
             <div className="inline-flex items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-50">CediPulse</h1>
-              <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                GHS
-              </span>
+              <h1 className="text-2xl font-bold tracking-tight text-zinc-50">SubsPulse</h1>
             </div>
             <p className="text-xs text-zinc-400 mt-1">
-              Subscription tracker for Ghanaian Cedis · PostgreSQL backed
+              Track and manage your recurring subscriptions
             </p>
           </div>
         </div>
@@ -117,7 +129,7 @@ export default function AuthScreen({ onAuthenticated }) {
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Kwame Mensah"
+                    placeholder="Alex Morgan"
                     className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -146,14 +158,34 @@ export default function AuthScreen({ onAuthenticated }) {
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={mode === 'register' ? 6 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
                   className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
                 />
               </div>
             </div>
+
+            {mode === 'register' && (
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Preferred Currency</label>
+                <div className="relative">
+                  <Globe className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 focus:outline-none focus:border-emerald-400"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} ({c.symbol}) — {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -170,11 +202,6 @@ export default function AuthScreen({ onAuthenticated }) {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
-        </div>
-
-        <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-500">
-          <Database className="w-3.5 h-3.5 text-emerald-500/70" />
-          <span>Your subscriptions are securely synced to PostgreSQL</span>
         </div>
       </div>
     </div>

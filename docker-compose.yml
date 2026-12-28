@@ -1,36 +1,38 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: cedipulse-postgres
+    container_name: subspulse-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-cedipulse}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cedipulse_dev_pass}
-      POSTGRES_DB: ${POSTGRES_DB:-cedipulse}
+      POSTGRES_USER: ${POSTGRES_USER:-subspulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-subspulse_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-subspulse}
     ports:
       - "${PG_PORT:-5432}:5432"
     volumes:
-      - cedipulse_pgdata:/var/lib/postgresql/data
+      - subspulse_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cedipulse} -d ${POSTGRES_DB:-cedipulse}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-subspulse} -d ${POSTGRES_DB:-subspulse}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   app:
     build: .
-    container_name: cedipulse-app
+    container_name: subspulse-app
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       PORT: 5173
-      DATABASE_URL: postgres://${POSTGRES_USER:-cedipulse}:${POSTGRES_PASSWORD:-cedipulse_dev_pass}@postgres:5432/${POSTGRES_DB:-cedipulse}
+      DATABASE_URL: postgres://${POSTGRES_USER:-subspulse}:${POSTGRES_PASSWORD:-subspulse_dev_pass}@postgres:5432/${POSTGRES_DB:-subspulse}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-4o-mini}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-deepseek/deepseek-chat}
+      DAILY_SCAN_LIMIT: ${DAILY_SCAN_LIMIT:-1}
+      SEED_DEMO_USER: ${SEED_DEMO_USER:-true}
     ports:
       - "${APP_PORT:-5173}:5173"
 
 volumes:
-  cedipulse_pgdata:
+  subspulse_pgdata:

@@ -6,11 +6,12 @@ import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
-import { pool, initDb, mapSubRow } from './db.js';
+import { pool, initDb, mapSubRow, normalizeCurrency } from './db.js';
 import {
   SESSION_COOKIE,
   hashPassword,
   verifyPassword,
+  seedDemoUser,
   createSession,
   setSessionCookie,
   clearSessionCookie,
@@ -26,6 +27,30 @@ const distDir = path.resolve(__dirname, '../dist');
 
 const app = express();
 const PORT = process.env.PORT || 5173;
+const DAILY_SCAN_LIMIT = Math.max(1, parseInt(process.env.DAILY_SCAN_LIMIT || '1', 10) || 1);
+
+async function getScanQuota(userId) {
+  const { rows } = await pool.query(
+    `SELECT scanned_at
+     FROM statement_scans
+     WHERE user_id = $1 AND scanned_at > NOW() - INTERVAL '24 hours'
+     ORDER BY scanned_at ASC`,
+    [userId]
+  );
+  const used = rows.length;
+  const remaining = Math.max(0, DAILY_SCAN_LIMIT - used);
+  const nextAvailableAt =
+    remaining === 0 && rows[0]?.scanned_at
+      ? new Date(new Date(rows[0].scanned_at).getTime() + 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+  return {
+    limit: DAILY_SCAN_LIMIT,
+    used,
+    remaining,
+    nextAvailableAt,
+  };
+}
 
 app.use(cors({ origin: true, credentials: true }));
 app.use(cookieParser());
@@ -46,8 +71,8 @@ app.get('/api/health', async (_req, res) => {
   res.json({
     ok: dbConnected,
     dbConnected,
-    hasServerOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
-    defaultModel: process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL,
+    aiEnabled: Boolean(process.env.OPENROUTER_API_KEY),
+    dailyScanLimit: DAILY_SCAN_LIMIT,
   });
 });
 
@@ -57,6 +82,7 @@ app.post('/api/auth/register', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const name = String(req.body?.name || '').trim();
     const password = String(req.body?.password || '');
+    const currency = normalizeCurrency(req.body?.currency);
 
     if (!email || !email.includes('@')) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -70,8 +96,8 @@ app.post('/api/auth/register', async (req, res) => {
 
     const passwordHash = hashPassword(password);
     const { rows } = await pool.query(
-      'INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name',
-      [email, name, passwordHash]
+      'INSERT INTO users (email, name, password_hash, currency) VALUES ($1, $2, $3, $4) RETURNING id, email, name, currency',
+      [email, name, passwordHash, currency]
     );
     const user = rows[0];
     const { token, expiresAt } = await createSession(user.id);
@@ -93,7 +119,7 @@ app.post('/api/auth/login', async (req, res) => {
     const password = String(req.body?.password || '');
 
     const { rows } = await pool.query(
-      'SELECT id, email, name, password_hash FROM users WHERE email = $1',
+      'SELECT id, email, name, currency, password_hash FROM users WHERE email = $1',
       [email]
     );
     const user = rows[0];
@@ -105,7 +131,12 @@ app.post('/api/auth/login', async (req, res) => {
     setSessionCookie(res, token, expiresAt);
 
     return res.json({
-      user: { id: user.id, email: user.email, name: user.name },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        currency: normalizeCurrency(user.currency),
+      },
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -133,7 +164,12 @@ app.get('/api/auth/me', async (req, res) => {
     const user = await getUserFromRequest(req);
     if (!user) return res.status(401).json({ user: null });
     return res.json({
-      user: { id: user.id, email: user.email, name: user.name },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        currency: normalizeCurrency(user.currency),
+      },
     });
   } catch (err) {
     console.error('Auth me error:', err);
@@ -141,10 +177,34 @@ app.get('/api/auth/me', async (req, res) => {
   }
 });
 
+app.patch('/api/user/currency', requireAuth, async (req, res) => {
+  try {
+    const currency = normalizeCurrency(req.body?.currency);
+    const { rows } = await pool.query(
+      'UPDATE users SET currency = $1 WHERE id = $2 RETURNING id, email, name, currency',
+      [currency, req.user.id]
+    );
+    return res.json({ currency, user: rows[0] });
+  } catch (err) {
+    console.error('Update currency error:', err);
+    return res.status(500).json({ error: 'Failed to update currency preference.' });
+  }
+});
+
+app.get('/api/scan-quota', requireAuth, async (req, res) => {
+  try {
+    const scanQuota = await getScanQuota(req.user.id);
+    return res.json({ scanQuota });
+  } catch (err) {
+    console.error('Scan quota error:', err);
+    return res.status(500).json({ error: 'Failed to check scan quota.' });
+  }
+});
+
 // --- Subscriptions CRUD (PostgreSQL) ---
 app.get('/api/subscriptions', requireAuth, async (req, res) => {
   try {
-    const [subsRes, scanRes] = await Promise.all([
+    const [subsRes, scanRes, scanQuota] = await Promise.all([
       pool.query(
         'SELECT * FROM subscriptions WHERE user_id = $1 ORDER BY created_at DESC',
         [req.user.id]
@@ -153,6 +213,7 @@ app.get('/api/subscriptions', requireAuth, async (req, res) => {
         'SELECT bank_name, period_start, period_end, months_covered, scanned_at FROM scan_history WHERE user_id = $1 ORDER BY scanned_at DESC LIMIT 1',
         [req.user.id]
       ),
+      getScanQuota(req.user.id),
     ]);
 
     const lastScan = scanRes.rows[0]
@@ -168,6 +229,7 @@ app.get('/api/subscriptions', requireAuth, async (req, res) => {
     return res.json({
       subscriptions: subsRes.rows.map(mapSubRow),
       lastScanMeta: lastScan,
+      scanQuota,
     });
   } catch (err) {
     console.error('Get subscriptions error:', err);
@@ -190,7 +252,7 @@ app.post('/api/subscriptions', requireAuth, async (req, res) => {
     } = req.body || {};
 
     if (!name || !(Number(amount) > 0)) {
-      return res.status(400).json({ error: 'Name and a positive GH₵ amount are required.' });
+      return res.status(400).json({ error: 'Name and a positive amount are required.' });
     }
 
     const { rows } = await pool.query(
@@ -393,23 +455,21 @@ app.delete('/api/subscriptions/:id', requireAuth, async (req, res) => {
 app.get('/api/sample-statement', (_req, res) => {
   const csv = getSampleStatementCSV();
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="ghana-statement-sample.csv"');
+  res.setHeader('Content-Disposition', 'attachment; filename="subspulse-statement-sample.csv"');
   res.send(csv);
 });
 
 app.post('/api/analyze-sample', requireAuth, async (req, res) => {
   try {
-    const openRouterKey = req.headers['x-openrouter-api-key'] || process.env.OPENROUTER_API_KEY || '';
-    const openRouterModel =
-      req.headers['x-openrouter-model'] || process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL;
     const buffer = Buffer.from(getSampleStatementCSV(), 'utf-8');
 
+    // Sample statement runs locally so users can test without burning AI credits or daily scan quota
     const result = await analyzeStatementTwoStage({
       buffer,
       isPdf: false,
-      filename: 'GCB / Stanbic Sample Statement',
-      openRouterKey: String(openRouterKey),
-      openRouterModel: String(openRouterModel),
+      filename: 'Sample Bank Statement',
+      openRouterKey: '',
+      currency: normalizeCurrency(req.user.currency),
     });
     return res.json(result);
   } catch (err) {
@@ -420,15 +480,23 @@ app.post('/api/analyze-sample', requireAuth, async (req, res) => {
 
 app.post('/api/analyze-statement', requireAuth, upload.single('statement'), async (req, res) => {
   try {
+    const quotaBefore = await getScanQuota(req.user.id);
+    if (quotaBefore.remaining <= 0) {
+      return res.status(429).json({
+        code: 'DAILY_SCAN_LIMIT_REACHED',
+        error: `Daily limit reached (${DAILY_SCAN_LIMIT} statement scan per 24 hours). Please try again later.`,
+        scanQuota: quotaBefore,
+      });
+    }
+
     if (!req.file) {
       return res.status(400).json({ error: 'Please upload a bank statement (PDF, CSV, or Excel).' });
     }
 
     const { buffer, mimetype, originalname } = req.file;
     const pdfPassword = typeof req.body?.password === 'string' ? req.body.password : '';
-    const openRouterKey = req.headers['x-openrouter-api-key'] || process.env.OPENROUTER_API_KEY || '';
-    const openRouterModel =
-      req.headers['x-openrouter-model'] || process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL;
+    const openRouterKey = process.env.OPENROUTER_API_KEY || '';
+    const openRouterModel = process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL;
 
     const isPdf = mimetype === 'application/pdf' || /\.pdf$/i.test(originalname);
     const isSpreadsheet =
@@ -464,17 +532,27 @@ app.post('/api/analyze-statement', requireAuth, upload.single('statement'), asyn
       }
     }
 
+    // Record the scan against the user's daily quota only after file validation & PDF unlock succeed
+    await pool.query(
+      'INSERT INTO statement_scans (user_id, filename) VALUES ($1, $2)',
+      [req.user.id, originalname]
+    );
+
     const result = await analyzeStatementTwoStage({
       buffer: workingBuffer,
       isPdf,
       filename: originalname,
       openRouterKey: String(openRouterKey),
       openRouterModel: String(openRouterModel),
+      currency: normalizeCurrency(req.user.currency),
     });
+
+    const scanQuota = await getScanQuota(req.user.id);
 
     return res.json({
       ...result,
       wasPasswordUnlocked,
+      scanQuota,
     });
   } catch (err) {
     console.error(err);
@@ -492,12 +570,13 @@ if (fs.existsSync(distDir)) {
 
 async function start() {
   await initDb();
+  await seedDemoUser();
   app.listen(PORT, () => {
-    console.log(`CediPulse running on http://localhost:${PORT} (PostgreSQL connected)`);
+    console.log(`SubsPulse running on http://localhost:${PORT} (PostgreSQL connected)`);
   });
 }
 
 start().catch((err) => {
-  console.error('Failed to start CediPulse:', err.message);
+  console.error('Failed to start SubsPulse:', err.message);
   process.exit(1);
 });
