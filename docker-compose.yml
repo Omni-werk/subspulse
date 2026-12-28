@@ -25,12 +25,18 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      NODE_ENV: production
       PORT: 5173
       DATABASE_URL: postgres://${POSTGRES_USER:-subspulse}:${POSTGRES_PASSWORD:-subspulse_dev_pass}@postgres:5432/${POSTGRES_DB:-subspulse}
+      APP_URL: ${APP_URL:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-deepseek/deepseek-chat}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-SubsPulse <onboarding@resend.dev>}
       DAILY_SCAN_LIMIT: ${DAILY_SCAN_LIMIT:-1}
-      SEED_DEMO_USER: ${SEED_DEMO_USER:-true}
+      SEED_DEMO_USER: "false"
     ports:
       - "${APP_PORT:-5173}:5173"
 

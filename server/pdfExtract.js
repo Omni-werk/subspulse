@@ -154,6 +154,46 @@ async function extractTextWithMacVision(buffer) {
   }
 }
 
+async function extractTextWithTesseract(buffer) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'subspulse-tess-'));
+  const pdfPath = path.join(tmpDir, 'statement.pdf');
+  const outPrefix = path.join(tmpDir, 'page');
+
+  try {
+    await fs.writeFile(pdfPath, buffer);
+    // Render up to 15 pages at 200 DPI as PNGs
+    await execFileAsync('pdftoppm', ['-png', '-r', '200', '-l', '15', pdfPath, outPrefix], {
+      timeout: 45000,
+    });
+
+    const files = (await fs.readdir(tmpDir))
+      .filter((f) => f.startsWith('page-') && f.endsWith('.png'))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    if (!files.length) {
+      throw new Error('Could not render PDF pages for OCR.');
+    }
+
+    const pagesText = [];
+    for (let i = 0; i < files.length; i++) {
+      const imgPath = path.join(tmpDir, files[i]);
+      const { stdout } = await execFileAsync(
+        'tesseract',
+        [imgPath, 'stdout', '--psm', '6', '-l', 'eng'],
+        { timeout: 30000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      pagesText.push(`--- PAGE ${i + 1} ---\n${(stdout || '').trim()}`);
+    }
+
+    return {
+      text: pagesText.join('\n'),
+      method: 'tesseract-ocr',
+    };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function extractPdfText(buffer) {
   const primary = await extractTextWithPdfJs(buffer);
   const alphaCount = (primary.text.replace(/--- PAGE \d+ ---/g, '').match(/[a-zA-Z0-9]/g) || []).length;
@@ -162,17 +202,27 @@ export async function extractPdfText(buffer) {
     return primary;
   }
 
-  try {
-    const ocr = await extractTextWithMacVision(buffer);
-    if ((ocr.text.match(/[a-zA-Z0-9]/g) || []).length > alphaCount) {
-      return {
-        text: ocr.text,
-        pageCount: primary.pageCount,
-        method: 'macos-vision-ocr',
-      };
+  // Fallback for scanned / image-only PDFs:
+  // On macOS try Apple Vision first, then Tesseract; on Linux/Docker run Tesseract directly.
+  const ocrAttempts =
+    process.platform === 'darwin'
+      ? [extractTextWithMacVision, extractTextWithTesseract]
+      : [extractTextWithTesseract];
+
+  for (const runOcr of ocrAttempts) {
+    try {
+      const ocr = await runOcr(buffer);
+      const ocrAlpha = (ocr.text.replace(/--- PAGE \d+ ---/g, '').match(/[a-zA-Z0-9]/g) || []).length;
+      if (ocrAlpha > alphaCount) {
+        return {
+          text: ocr.text,
+          pageCount: primary.pageCount,
+          method: ocr.method,
+        };
+      }
+    } catch (err) {
+      console.warn(`OCR fallback (${runOcr.name}) failed:`, err.message);
     }
-  } catch (err) {
-    console.warn('macOS Vision OCR fallback failed:', err.message);
   }
 
   return primary;
@@ -238,7 +288,8 @@ export function parseTransactionsFromText(text) {
   const dateRegex =
     /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-\s/][A-Za-z]{3}[-\s/]\d{2,4}|[A-Za-z]{3}\s+\d{1,2},?\s+\d{2,4})\b/;
 
-  const amountRegex = /(?:GH[S₵]\s*)?-?\d{1,3}(?:,\d{3})*\.\d{2}\b/gi;
+  const amountRegex =
+    /(?:(?:GH[S₵]|USD|EUR|GBP|NGN|KES|KSh|ZAR|CAD|AUD|INR|JPY|AED|CA\$|A\$|[$€£₦₵₹¥])\s*)?-?\d{1,3}(?:,\d{3})*\.\d{2}\b/gi;
 
   // Step 1: Group lines into transaction blocks starting on each date line
   const blocks = [];
@@ -305,7 +356,10 @@ export function parseTransactionsFromText(text) {
     if (!narration || narration.length < 2) continue;
 
     // First monetary number is the transaction amount (last is typically running balance)
-    const rawAmt = amountMatches[0][0].replace(/GH[S₵]|,|\s/gi, '');
+    const rawAmt = amountMatches[0][0].replace(
+      /GH[S₵]|USD|EUR|GBP|NGN|KES|KSh|ZAR|CAD|AUD|INR|JPY|AED|CA\$|A\$|[$€£₦₵₹¥,\s]/gi,
+      ''
+    );
     const amount = Math.abs(parseFloat(rawAmt));
     if (!Number.isFinite(amount) || amount <= 0) continue;
 

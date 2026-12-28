@@ -1,22 +1,35 @@
-# SubsPulse — AI Multi-Currency Subscription Tracker
+# SubsPulse — Multi-Currency Subscription Tracker
 
-AI-powered multi-currency subscription tracker with passworded PDF & spreadsheet statement scanning, backend OpenRouter (DeepSeek) AI categorization, PostgreSQL persistence, user accounts, daily scan rate limiting, and Docker support.
+Multi-currency subscription tracker with passworded PDF & spreadsheet statement scanning (digital PDF + Linux Tesseract OCR), live FX conversion, renewal calendar & `.ics` reminders, backend OpenRouter (`deepseek/deepseek-chat`) parsing, Resend password reset emails, PostgreSQL persistence, daily scan rate limiting, and Docker support.
 
 ## Features
-- **Multi-Currency Support**: Choose your preferred display currency (`USD`, `EUR`, `GBP`, `GHS`, `NGN`, `KES`, `ZAR`, `CAD`, `AUD`, `INR`, `JPY`, `AED`) at sign-up or switch anytime from the header. Preferences are saved per user in PostgreSQL.
-- **Zero-Friction AI Statement Scanner**: Upload any bank or card statement (`.pdf`, password-protected `.pdf`, `.xlsx`, `.xls`, `.csv`), unlock encrypted PDFs locally in memory (`qpdf-wasm`), extract multi-line text (`pdfjs-dist` + macOS Vision OCR fallback), and categorize via backend-managed **OpenRouter** (`deepseek/deepseek-chat` by default) — users never need to supply their own API key.
-- **Abuse Protection (1 Scan / Day)**: Statement uploads are rate-limited per authenticated user (`DAILY_SCAN_LIMIT=1` per 24 hours, persisted in PostgreSQL). Failed PDF password attempts do not consume quota.
-- **User Accounts & PostgreSQL**: Email/password sign-in and registration with scrypt password hashing and HTTP-only session cookies, plus an optional seeded demo account (`demo@subspulse.app` / `demo1234`).
+- **Multi-Currency + Live FX Conversion**: Store each subscription in its native currency (`USD`, `EUR`, `GBP`, `GHS`, `NGN`, `KES`, `ZAR`, `CAD`, `AUD`, `INR`, `JPY`, `AED`) while totals and charts convert automatically to your display currency.
+- **Privacy-First Statement Scanner**: Upload `.pdf`, password-protected `.pdf`, `.xlsx`, `.xls`, or `.csv` statements. Statements and PDF passwords are processed in memory and immediately discarded (`qpdf-wasm` + `pdfjs-dist` + Linux Tesseract OCR fallback + backend OpenRouter parsing).
+- **Abuse Protection & Hardening**: Rolling 24-hour statement scan limit (`DAILY_SCAN_LIMIT=1`), per-IP auth rate limiting, magic-byte file validation, `trust proxy`, strict production CORS, HTTP security headers, and hourly expired-session cleanup.
+- **Auth & Password Reset (Resend)**: Email/password authentication with scrypt hashing, HTTP-only session cookies, account management, and password reset emails powered by [Resend](https://resend.com).
+- **Renewals & Exports**: Interactive category filtering, monthly renewal calendar, `.ics` calendar reminders (3-day alerts), CSV export, bulk Pause/Resume/Delete, and Undo-on-Delete.
 
-## Quick Start (Docker Compose — Local or VPS)
+## Production Deployment (Linux VPS + Domain HTTPS)
 
+1. Configure `.env`:
 ```bash
 cp .env.example .env
-# Edit .env with your POSTGRES_PASSWORD, OPENROUTER_API_KEY, and optional OPENROUTER_MODEL
+# Set strong POSTGRES_PASSWORD, APP_URL=https://yourdomain.com,
+# OPENROUTER_API_KEY, RESEND_API_KEY, and EMAIL_FROM=SubsPulse <noreply@yourdomain.com>
+```
+
+2. Build and launch with Docker Compose:
+```bash
 docker compose up -d --build
 ```
 
-App runs at **http://localhost:5173** with PostgreSQL persisted in the `subspulse_pgdata` volume.
+3. Enable automatic HTTPS with Caddy (recommended reverse proxy on Linux):
+```caddyfile
+yourdomain.com {
+    reverse_proxy localhost:5173
+}
+```
+Caddy automatically provisions and renews Let's Encrypt TLS certificates and forwards `X-Forwarded-For` / `X-Forwarded-Proto` (which SubsPulse reads via `trust proxy`).
 
 ## Local Development (Node + Docker Postgres)
 
