@@ -6,9 +6,7 @@ import {
   User,
   ArrowRight,
   AlertCircle,
-  Database,
   Globe,
-  Sparkles,
 } from 'lucide-react';
 import { CURRENCIES } from '../lib/format.js';
 
@@ -53,13 +51,6 @@ export default function AuthScreen({ onAuthenticated }) {
     submitAuth({ authMode: mode, payload });
   }
 
-  function handleDemoLogin() {
-    submitAuth({
-      authMode: 'login',
-      payload: { email: 'demo@subspulse.app', password: 'demo1234' },
-    });
-  }
-
   return (
     <div className="min-h-screen bg-[#090B10] text-zinc-100 flex items-center justify-center p-4">
       <div
@@ -81,7 +72,7 @@ export default function AuthScreen({ onAuthenticated }) {
               <h1 className="text-2xl font-bold tracking-tight text-zinc-50">SubsPulse</h1>
             </div>
             <p className="text-xs text-zinc-400 mt-1">
-              Smart multi-currency subscription tracker · PostgreSQL backed
+              Track and manage your recurring subscriptions
             </p>
           </div>
         </div>
@@ -211,25 +202,6 @@ export default function AuthScreen({ onAuthenticated }) {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
-
-          {mode === 'login' && (
-            <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleDemoLogin}
-                className="w-full inline-flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-medium bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                Try Demo Account (demo@subspulse.app)
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-500">
-          <Database className="w-3.5 h-3.5 text-emerald-500/70" />
-          <span>Your subscriptions are securely synced to PostgreSQL</span>
         </div>
       </div>
     </div>

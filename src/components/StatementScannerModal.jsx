@@ -247,21 +247,15 @@ export default function StatementScannerModal({
         <div className="flex-1 overflow-y-auto p-6">
           {stage === 'upload' && (
             <div className="space-y-5">
-              {/* Engine & Daily Quota status banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
-                <div className="flex items-center gap-2.5 text-xs">
-                  <Cpu className={`w-4 h-4 ${aiEnabled ? 'text-emerald-400' : 'text-sky-400'}`} />
-                  {aiEnabled ? (
-                    <span className="text-zinc-200">
-                      <strong className="text-emerald-300">Server AI Parsing active</strong> — no API key needed on your end
+              {/* Daily Quota status banner */}
+              {scanQuota && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="flex items-center gap-2 text-xs text-zinc-300">
+                    <Clock className={`w-4 h-4 ${limitReached ? 'text-amber-400' : 'text-emerald-400'}`} />
+                    <span>
+                      Daily statement scan quota ({scanQuota.limit} per 24 hours)
                     </span>
-                  ) : (
-                    <span className="text-zinc-300">
-                      <strong className="text-sky-300">Local PDF/OCR Engine active</strong> — extracts recurring subscriptions automatically
-                    </span>
-                  )}
-                </div>
-                {scanQuota && (
+                  </div>
                   <span
                     className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
                       limitReached
@@ -269,13 +263,12 @@ export default function StatementScannerModal({
                         : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
                     }`}
                   >
-                    <Clock className="w-3 h-3" />
                     {limitReached
                       ? `Limit reached · resets ${formatResetTime(scanQuota.nextAvailableAt)}`
                       : `${scanQuota.remaining} of ${scanQuota.limit} daily scan left`}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
 
               {limitReached && (
                 <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs">
@@ -285,7 +278,7 @@ export default function StatementScannerModal({
                       Daily statement scan limit reached ({scanQuota.limit} per 24 hours)
                     </p>
                     <p className="text-amber-200/80">
-                      To keep AI parsing free for everyone, each account is limited to {scanQuota.limit} statement upload per day. Your next scan unlocks {formatResetTime(scanQuota.nextAvailableAt)}. You can still add subscriptions manually or test the sample statement below.
+                      Each account is limited to {scanQuota.limit} statement upload per day. Your next scan unlocks {formatResetTime(scanQuota.nextAvailableAt)}. You can still add subscriptions manually or test the sample statement below.
                     </p>
                   </div>
                 </div>
@@ -543,15 +536,13 @@ export default function StatementScannerModal({
                   </div>
                 </div>
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3">
-                  <div className="text-[11px] text-zinc-400">Engine</div>
+                  <div className="text-[11px] text-zinc-400">Source</div>
                   <div className="text-xs font-semibold text-zinc-200 mt-1 truncate">
-                    {scanResult.aiModelUsed
-                      ? 'AI Statement Parser'
-                      : scanResult.extractionMethod === 'macos-vision-ocr'
-                      ? 'Vision OCR'
+                    {scanResult.extractionMethod === 'macos-vision-ocr'
+                      ? 'PDF (OCR)'
                       : scanResult.extractionMethod === 'pdfjs-text'
-                      ? 'PDF Text Engine'
-                      : 'Local Pattern Engine'}
+                      ? 'PDF Statement'
+                      : 'Spreadsheet'}
                   </div>
                 </div>
               </div>

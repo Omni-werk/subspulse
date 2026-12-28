@@ -289,7 +289,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 hidden sm:block">
-                AI Multi-Currency Subscription Tracker
+                Multi-Currency Subscription Tracker
               </p>
             </div>
           </div>
@@ -360,7 +360,7 @@ export default function App() {
           <section className="rounded-3xl border border-white/[0.08] bg-gradient-to-b from-[#121722] to-[#0D1018] p-8 sm:p-12 text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium">
               <Sparkles className="w-3.5 h-3.5" />
-              AI Statement Scanner · Multi-Currency ({currency})
+              Statement Scanner · Multi-Currency ({currency})
             </div>
 
             <div className="max-w-xl mx-auto space-y-2.5">
@@ -401,8 +401,8 @@ export default function App() {
                 },
                 {
                   icon: Sparkles,
-                  title: '2. Zero-Setup AI Parsing',
-                  desc: 'No API keys needed. SubsPulse extracts debits and uses server-side AI to surface likely recurring subscriptions.',
+                  title: '2. Automatic Detection',
+                  desc: 'SubsPulse extracts debits from your statement and surfaces likely recurring subscriptions automatically.',
                 },
                 {
                   icon: CalendarClock,
@@ -695,13 +695,7 @@ export default function App() {
                               >
                                 {sub.category}
                               </span>
-                              {sub.source === 'ai-ocr' && (
-                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
-                                  <Sparkles className="w-2.5 h-2.5" />
-                                  AI OCR
-                                </span>
-                              )}
-                              {sub.source === 'statement-scan' && (
+                              {(sub.source === 'ai-ocr' || sub.source === 'statement-scan') && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-300">
                                   Statement
                                 </span>
