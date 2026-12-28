@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { CATEGORY_STYLES, formatGHS, toMonthlyGHS } from '../lib/format.js';
+import { CATEGORY_STYLES, formatCurrency, toMonthlyAmount } from '../lib/format.js';
 
-export default function CategoryDonut({ subscriptions }) {
+export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
   const [hovered, setHovered] = useState(null);
 
   const active = subscriptions.filter((s) => s.status !== 'paused');
@@ -9,7 +9,7 @@ export default function CategoryDonut({ subscriptions }) {
   let grandTotal = 0;
 
   for (const sub of active) {
-    const monthly = toMonthlyGHS(sub.amount, sub.cadence);
+    const monthly = toMonthlyAmount(sub.amount, sub.cadence);
     totalsByCat[sub.category] = (totalsByCat[sub.category] || 0) + monthly;
     grandTotal += monthly;
   }
@@ -38,7 +38,7 @@ export default function CategoryDonut({ subscriptions }) {
           <p className="text-xs text-zinc-400 mt-0.5">Active monthly equivalent</p>
         </div>
         <span className="text-[11px] font-mono-num px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400 border border-white/[0.06]">
-          GHS / mo
+          {currency} / mo
         </span>
       </div>
 
@@ -91,7 +91,9 @@ export default function CategoryDonut({ subscriptions }) {
                 {activeSlice ? activeSlice.category : 'Monthly'}
               </span>
               <span className="text-sm font-semibold font-mono-num text-zinc-50 mt-0.5 whitespace-nowrap">
-                {formatGHS(activeSlice ? activeSlice.value : grandTotal, { compact: true })}
+                {formatCurrency(activeSlice ? activeSlice.value : grandTotal, currency, {
+                  compact: true,
+                })}
               </span>
               {activeSlice && (
                 <span className="text-[11px] font-mono-num text-emerald-400">
@@ -123,7 +125,9 @@ export default function CategoryDonut({ subscriptions }) {
                     </span>
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0 font-mono-num text-xs">
-                    <span className="text-zinc-100 font-medium">{formatGHS(slice.value)}</span>
+                    <span className="text-zinc-100 font-medium">
+                      {formatCurrency(slice.value, currency)}
+                    </span>
                     <span className="text-zinc-500 w-9 text-right">{slice.pct.toFixed(0)}%</span>
                   </div>
                 </div>

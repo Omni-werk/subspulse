@@ -1,15 +1,40 @@
-export function formatGHS(amount, { compact = false } = {}) {
+export const CURRENCIES = [
+  { code: 'USD', symbol: '$', name: 'US Dollar', locale: 'en-US', decimals: 2 },
+  { code: 'EUR', symbol: '€', name: 'Euro', locale: 'de-DE', decimals: 2 },
+  { code: 'GBP', symbol: '£', name: 'British Pound', locale: 'en-GB', decimals: 2 },
+  { code: 'GHS', symbol: 'GH₵', name: 'Ghanaian Cedi', locale: 'en-GH', decimals: 2 },
+  { code: 'NGN', symbol: '₦', name: 'Nigerian Naira', locale: 'en-NG', decimals: 2 },
+  { code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling', locale: 'en-KE', decimals: 2 },
+  { code: 'ZAR', symbol: 'R', name: 'South African Rand', locale: 'en-ZA', decimals: 2 },
+  { code: 'CAD', symbol: 'CA$', name: 'Canadian Dollar', locale: 'en-CA', decimals: 2 },
+  { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', locale: 'en-AU', decimals: 2 },
+  { code: 'INR', symbol: '₹', name: 'Indian Rupee', locale: 'en-IN', decimals: 2 },
+  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', locale: 'ja-JP', decimals: 0 },
+  { code: 'AED', symbol: 'AED', name: 'UAE Dirham', locale: 'en-AE', decimals: 2 },
+];
+
+const CURRENCY_MAP = new Map(CURRENCIES.map((c) => [c.code, c]));
+
+export function getCurrency(code = 'USD') {
+  return CURRENCY_MAP.get(String(code || 'USD').toUpperCase()) || CURRENCIES[0];
+}
+
+export function formatCurrency(amount, currencyCode = 'USD', { compact = false } = {}) {
+  const curr = getCurrency(currencyCode);
   const num = Number(amount) || 0;
+  const spacer = curr.symbol.length > 1 ? ' ' : '';
+
   if (compact && Math.abs(num) >= 10000) {
-    return `GH₵ ${(num / 1000).toFixed(1)}k`;
+    return `${curr.symbol}${spacer}${(num / 1000).toFixed(1)}k`;
   }
-  return `GH₵ ${num.toLocaleString('en-GH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+
+  return `${curr.symbol}${spacer}${num.toLocaleString('en-US', {
+    minimumFractionDigits: curr.decimals,
+    maximumFractionDigits: curr.decimals,
   })}`;
 }
 
-export function toMonthlyGHS(amount, cadence) {
+export function toMonthlyAmount(amount, cadence) {
   const num = Number(amount) || 0;
   switch (cadence) {
     case 'weekly':
@@ -24,8 +49,8 @@ export function toMonthlyGHS(amount, cadence) {
   }
 }
 
-export function toAnnualGHS(amount, cadence) {
-  return toMonthlyGHS(amount, cadence) * 12;
+export function toAnnualAmount(amount, cadence) {
+  return toMonthlyAmount(amount, cadence) * 12;
 }
 
 export function cadenceLabel(cadence) {
