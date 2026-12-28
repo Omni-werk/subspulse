@@ -50,6 +50,13 @@ import {
 export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [resetToken, setResetToken] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('resetToken') || '';
+    } catch {
+      return '';
+    }
+  });
   const [subscriptions, setSubscriptions] = useState([]);
   const [lastScanMeta, setLastScanMeta] = useState(null);
   const [scanQuota, setScanQuota] = useState(null);
@@ -415,8 +422,19 @@ export default function App() {
     );
   }
 
-  if (!user) {
-    return <AuthScreen onAuthenticated={(u) => setUser(u)} />;
+  if (!user || resetToken) {
+    return (
+      <AuthScreen
+        initialResetToken={resetToken}
+        onResetComplete={() => {
+          setResetToken('');
+          try {
+            window.history.replaceState({}, '', window.location.pathname);
+          } catch {}
+        }}
+        onAuthenticated={(u) => setUser(u)}
+      />
+    );
   }
 
   return (

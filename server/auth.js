@@ -58,9 +58,42 @@ export async function createSession(userId) {
 export async function pruneExpiredSessions() {
   try {
     await pool.query('DELETE FROM sessions WHERE expires_at <= NOW()');
+    await pool.query('DELETE FROM password_reset_tokens WHERE expires_at <= NOW()');
   } catch (err) {
     console.warn('Session cleanup warning:', err.message);
   }
+}
+
+const RESET_TOKEN_MS = 60 * 60 * 1000; // 1 hour
+
+function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+export async function createPasswordResetToken(userId) {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashToken(rawToken);
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_MS);
+
+  await pool.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
+  await pool.query(
+    'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3)',
+    [tokenHash, userId, expiresAt]
+  );
+
+  return { rawToken, expiresAt };
+}
+
+export async function consumePasswordResetToken(rawToken) {
+  if (!rawToken || typeof rawToken !== 'string') return null;
+  const tokenHash = hashToken(rawToken.trim());
+  const { rows } = await pool.query(
+    `DELETE FROM password_reset_tokens
+     WHERE token_hash = $1 AND expires_at > NOW()
+     RETURNING user_id`,
+    [tokenHash]
+  );
+  return rows[0]?.user_id || null;
 }
 
 export function setSessionCookie(res, token, expiresAt) {

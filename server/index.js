@@ -13,12 +13,15 @@ import {
   verifyPassword,
   seedDemoUser,
   pruneExpiredSessions,
+  createPasswordResetToken,
+  consumePasswordResetToken,
   createSession,
   setSessionCookie,
   clearSessionCookie,
   getUserFromRequest,
   requireAuth,
 } from './auth.js';
+import { sendPasswordResetEmail } from './email.js';
 import { getFxRates } from './fx.js';
 import { analyzeStatementTwoStage, getSampleStatementCSV } from './parser.js';
 import { ensureUnlockedPdf, PdfPasswordError } from './pdfUnlock.js';
@@ -28,6 +31,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
 const PORT = process.env.PORT || 5173;
 const DAILY_SCAN_LIMIT = Math.max(1, parseInt(process.env.DAILY_SCAN_LIMIT || '1', 10) || 1);
 
@@ -238,7 +244,52 @@ function cadenceToRrule(cadence) {
   }
 }
 
-app.use(cors({ origin: true, credentials: true }));
+function buildAllowedOrigins() {
+  const origins = new Set();
+  const add = (raw) => {
+    if (!raw) return;
+    try {
+      origins.add(new URL(raw.trim()).origin);
+    } catch {}
+  };
+  add(process.env.APP_URL);
+  for (const part of String(process.env.CORS_ORIGIN || '').split(',')) {
+    add(part);
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    origins.add('http://localhost:5173');
+    origins.add('http://127.0.0.1:5173');
+    origins.add(`http://localhost:${PORT}`);
+    origins.add(`http://127.0.0.1:${PORT}`);
+  }
+  return origins;
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow same-origin / server-to-server requests (no Origin header)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.has(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+    credentials: true,
+  })
+);
 app.use(cookieParser());
 app.use(express.json());
 
@@ -365,6 +416,88 @@ app.get('/api/auth/me', async (req, res) => {
   } catch (err) {
     console.error('Auth me error:', err);
     return res.status(500).json({ error: 'Failed to check session.' });
+  }
+});
+
+app.post('/api/auth/forgot-password', authRateLimit, async (req, res) => {
+  const genericMsg = 'If an account exists for that email, a password reset link has been sent.';
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const { rows } = await pool.query('SELECT id, email, name FROM users WHERE email = $1', [
+      email,
+    ]);
+    const user = rows[0];
+    if (user) {
+      const { rawToken } = await createPasswordResetToken(user.id);
+      const baseUrl = (
+        process.env.APP_URL ||
+        `${req.protocol}://${req.get('host')}`
+      ).replace(/\/+$/, '');
+      const resetUrl = `${baseUrl}/?resetToken=${encodeURIComponent(rawToken)}`;
+
+      try {
+        await sendPasswordResetEmail({ to: user.email, name: user.name, resetUrl });
+      } catch (mailErr) {
+        console.error('Password reset email error:', mailErr);
+      }
+    }
+
+    return res.json({ ok: true, message: genericMsg });
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    return res.status(500).json({ error: 'Could not process password reset request.' });
+  }
+});
+
+app.post('/api/auth/reset-password', authRateLimit, async (req, res) => {
+  try {
+    const token = String(req.body?.token || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!token) {
+      return res.status(400).json({ error: 'Reset token is missing.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+
+    const userId = await consumePasswordResetToken(token);
+    if (!userId) {
+      return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+    }
+
+    const passwordHash = hashPassword(password);
+    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, userId]);
+    // Invalidate all existing sessions after password reset
+    await pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+
+    const { rows } = await pool.query(
+      'SELECT id, email, name, currency FROM users WHERE id = $1',
+      [userId]
+    );
+    const user = rows[0];
+    if (user) {
+      const { token: sessionToken, expiresAt } = await createSession(user.id);
+      setSessionCookie(res, sessionToken, expiresAt);
+      return res.json({
+        ok: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          currency: normalizeCurrency(user.currency),
+        },
+      });
+    }
+
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    return res.status(500).json({ error: 'Could not reset password.' });
   }
 });
 

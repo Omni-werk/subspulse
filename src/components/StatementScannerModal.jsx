@@ -17,6 +17,7 @@ import {
   Clock,
   TrendingUp,
   Copy,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   CATEGORIES,
@@ -380,6 +381,14 @@ export default function StatementScannerModal({
                 </div>
               </div>
 
+              {/* Privacy Note */}
+              <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/[0.025] border border-white/[0.06] text-[11px] text-zinc-400 leading-relaxed">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-zinc-200">Privacy-first:</strong> Your statement file and PDF password are processed in memory and immediately discarded—only the subscriptions you choose to import are saved.
+                </span>
+              </div>
+
               {/* Sample Statement CTA */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.07]">
                 <div className="text-xs text-zinc-400">
@@ -559,7 +568,8 @@ export default function StatementScannerModal({
                 <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3">
                   <div className="text-[11px] text-zinc-400">Source</div>
                   <div className="text-xs font-semibold text-zinc-200 mt-1 truncate">
-                    {scanResult.extractionMethod === 'macos-vision-ocr'
+                    {scanResult.extractionMethod === 'macos-vision-ocr' ||
+                    scanResult.extractionMethod === 'tesseract-ocr'
                       ? 'PDF (OCR)'
                       : scanResult.extractionMethod === 'pdfjs-text'
                       ? 'PDF Statement'
