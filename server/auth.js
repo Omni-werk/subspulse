@@ -20,7 +20,7 @@ export function verifyPassword(password, storedHash) {
 }
 
 export async function seedDemoUser() {
-  if (process.env.SEED_DEMO_USER === 'false') return;
+  if (process.env.NODE_ENV === 'production' || process.env.SEED_DEMO_USER === 'false') return;
   const defaults = [
     {
       email: (process.env.DEMO_USER_EMAIL || 'demo@subspulse.app').trim().toLowerCase(),
@@ -55,11 +55,19 @@ export async function createSession(userId) {
   return { token, expiresAt };
 }
 
+export async function pruneExpiredSessions() {
+  try {
+    await pool.query('DELETE FROM sessions WHERE expires_at <= NOW()');
+  } catch (err) {
+    console.warn('Session cleanup warning:', err.message);
+  }
+}
+
 export function setSessionCookie(res, token, expiresAt) {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE === 'true',
+    secure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
     expires: expiresAt,
     path: '/',
   });

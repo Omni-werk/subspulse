@@ -80,6 +80,7 @@ Your job:
 4. For each candidate, set:
    - "name": Clean, recognizable brand/service name (e.g. "Netflix", "YouTube Premium", "Spotify", "ChatGPT Plus", "Apple iCloud+", "Starlink", "DSTV")
    - "amount": Most recent debit amount as shown on the statement (positive number)
+   - "currency": 3-letter ISO currency code (default "${currency}" if statement currency is unclear)
    - "cadence": "weekly" | "monthly" | "quarterly" | "annual"
    - "category": One of: ${ALLOWED_CATEGORIES.join(', ')}
    - "likelihood": "high" (clear subscription: streaming, telecom/broadband, SaaS/AI, cloud, gym, utilities, insurance, memberships) or "possible" (ambiguous online/card charge that might be a subscription)
@@ -116,6 +117,7 @@ Return ONLY valid JSON of this exact shape:
       return {
         name: String(s.name).trim(),
         amount: Math.round(Number(s.amount) * 100) / 100,
+        currency: typeof s.currency === 'string' && s.currency.trim() ? s.currency.trim().toUpperCase() : currency,
         cadence,
         category,
         lastChargedDate: s.lastChargedDate || evidence[evidence.length - 1]?.date || new Date().toISOString().slice(0, 10),
