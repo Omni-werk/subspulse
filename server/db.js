@@ -55,6 +55,7 @@ export async function initDb() {
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       amount NUMERIC(12, 2) NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'USD',
       cadence TEXT NOT NULL DEFAULT 'monthly',
       category TEXT NOT NULL DEFAULT 'Other',
       next_billing_date TEXT,
@@ -68,6 +69,8 @@ export async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'USD';
 
     CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
 
@@ -99,6 +102,7 @@ export function mapSubRow(row) {
     id: row.id,
     name: row.name,
     amount: Number(row.amount),
+    currency: normalizeCurrency(row.currency),
     cadence: row.cadence,
     category: row.category,
     nextBillingDate: row.next_billing_date || '',

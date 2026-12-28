@@ -15,8 +15,34 @@ export const CURRENCIES = [
 
 const CURRENCY_MAP = new Map(CURRENCIES.map((c) => [c.code, c]));
 
+export const DEFAULT_FX_RATES = {
+  USD: 1,
+  EUR: 0.92,
+  GBP: 0.79,
+  GHS: 15.5,
+  NGN: 1550,
+  KES: 129,
+  ZAR: 18.2,
+  CAD: 1.38,
+  AUD: 1.53,
+  INR: 84.5,
+  JPY: 154,
+  AED: 3.67,
+};
+
 export function getCurrency(code = 'USD') {
   return CURRENCY_MAP.get(String(code || 'USD').toUpperCase()) || CURRENCIES[0];
+}
+
+export function convertAmount(amount, fromCurrency = 'USD', toCurrency = 'USD', rates = DEFAULT_FX_RATES) {
+  const num = Number(amount) || 0;
+  const from = String(fromCurrency || 'USD').toUpperCase();
+  const to = String(toCurrency || 'USD').toUpperCase();
+  if (from === to) return num;
+  const map = rates && Object.keys(rates).length ? rates : DEFAULT_FX_RATES;
+  const fromRate = Number(map[from]) || Number(DEFAULT_FX_RATES[from]) || 1;
+  const toRate = Number(map[to]) || Number(DEFAULT_FX_RATES[to]) || 1;
+  return (num / fromRate) * toRate;
 }
 
 export function formatCurrency(amount, currencyCode = 'USD', { compact = false } = {}) {

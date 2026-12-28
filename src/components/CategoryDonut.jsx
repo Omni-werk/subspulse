@@ -1,7 +1,19 @@
 import React, { useState } from 'react';
-import { CATEGORY_STYLES, formatCurrency, toMonthlyAmount } from '../lib/format.js';
+import { X } from 'lucide-react';
+import {
+  CATEGORY_STYLES,
+  convertAmount,
+  formatCurrency,
+  toMonthlyAmount,
+} from '../lib/format.js';
 
-export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
+export default function CategoryDonut({
+  subscriptions,
+  currency = 'USD',
+  fxRates,
+  selectedCategory = 'ALL',
+  onSelectCategory,
+}) {
   const [hovered, setHovered] = useState(null);
 
   const active = subscriptions.filter((s) => s.status !== 'paused');
@@ -9,7 +21,8 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
   let grandTotal = 0;
 
   for (const sub of active) {
-    const monthly = toMonthlyAmount(sub.amount, sub.cadence);
+    const monthlyNative = toMonthlyAmount(sub.amount, sub.cadence);
+    const monthly = convertAmount(monthlyNative, sub.currency || currency, currency, fxRates);
     totalsByCat[sub.category] = (totalsByCat[sub.category] || 0) + monthly;
     grandTotal += monthly;
   }
@@ -28,18 +41,38 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
   const circumference = 2 * Math.PI * radius;
   let cumulative = 0;
 
-  const activeSlice = hovered ? slices.find((s) => s.category === hovered) : null;
+  const focusedCat = hovered || (selectedCategory !== 'ALL' ? selectedCategory : null);
+  const activeSlice = focusedCat ? slices.find((s) => s.category === focusedCat) : null;
+
+  function handleCategoryClick(cat) {
+    if (!onSelectCategory) return;
+    onSelectCategory(selectedCategory === cat ? 'ALL' : cat);
+  }
 
   return (
     <div className="rounded-2xl border border-white/[0.08] bg-[#11151E] p-5 flex flex-col justify-between h-full">
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-sm font-semibold text-zinc-100">Spend by Category</h2>
-          <p className="text-xs text-zinc-400 mt-0.5">Active monthly equivalent</p>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Click a category to filter the ledger
+          </p>
         </div>
-        <span className="text-[11px] font-mono-num px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400 border border-white/[0.06]">
-          {currency} / mo
-        </span>
+        <div className="flex items-center gap-2">
+          {selectedCategory !== 'ALL' && onSelectCategory && (
+            <button
+              type="button"
+              onClick={() => onSelectCategory('ALL')}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+            >
+              {selectedCategory}
+              <X className="w-3 h-3" />
+            </button>
+          )}
+          <span className="text-[11px] font-mono-num px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400 border border-white/[0.06]">
+            {currency} / mo
+          </span>
+        </div>
       </div>
 
       {slices.length === 0 ? (
@@ -63,8 +96,9 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
                 const gap = Math.max(0, circumference - dash);
                 const offset = -cumulative;
                 cumulative += dash;
-                const isHovered = hovered === slice.category;
-                const isDimmed = hovered && !isHovered;
+                const isSelected = selectedCategory === slice.category;
+                const isHighlighted = hovered === slice.category || isSelected;
+                const isDimmed = Boolean(focusedCat) && !isHighlighted;
 
                 return (
                   <circle
@@ -74,7 +108,7 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
                     r={radius}
                     fill="none"
                     stroke={slice.color}
-                    strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
+                    strokeWidth={isHighlighted ? strokeWidth + 3 : strokeWidth}
                     strokeDasharray={`${Math.max(0, dash - 2)} ${gap + 2}`}
                     strokeDashoffset={offset}
                     strokeLinecap="butt"
@@ -82,6 +116,7 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
                     style={{ opacity: isDimmed ? 0.3 : 1 }}
                     onMouseEnter={() => setHovered(slice.category)}
                     onMouseLeave={() => setHovered(null)}
+                    onClick={() => handleCategoryClick(slice.category)}
                   />
                 );
               })}
@@ -103,16 +138,23 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
             </div>
           </div>
 
-          <div className="flex-1 w-full space-y-2.5">
+          <div className="flex-1 w-full space-y-2">
             {slices.map((slice) => {
+              const isSelected = selectedCategory === slice.category;
               const isHovered = hovered === slice.category;
               return (
-                <div
+                <button
+                  type="button"
                   key={slice.category}
                   onMouseEnter={() => setHovered(slice.category)}
                   onMouseLeave={() => setHovered(null)}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
-                    isHovered ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                  onClick={() => handleCategoryClick(slice.category)}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer text-left ${
+                    isSelected
+                      ? 'bg-emerald-500/15 border border-emerald-500/30'
+                      : isHovered
+                      ? 'bg-white/[0.06] border border-transparent'
+                      : 'hover:bg-white/[0.03] border border-transparent'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -130,7 +172,7 @@ export default function CategoryDonut({ subscriptions, currency = 'USD' }) {
                     </span>
                     <span className="text-zinc-500 w-9 text-right">{slice.pct.toFixed(0)}%</span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

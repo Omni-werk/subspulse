@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   X,
   UploadCloud,
@@ -10,19 +10,22 @@ import {
   ChevronUp,
   AlertCircle,
   Download,
-  Cpu,
   Calendar,
   Lock,
   Eye,
   EyeOff,
   Clock,
+  TrendingUp,
+  Copy,
 } from 'lucide-react';
 import {
   CATEGORIES,
   CATEGORY_STYLES,
-  cadenceLabel,
+  CURRENCIES,
+  convertAmount,
   formatCurrency,
   formatShortDate,
+  toMonthlyAmount,
 } from '../lib/format.js';
 import BrandLogo from './BrandLogo.jsx';
 
@@ -30,7 +33,7 @@ const SCAN_STEPS = [
   'Unlocking & reading bank statement locally',
   'Extracting debit transactions (PDF text / Vision OCR)',
   'Identifying likely & possible subscriptions',
-  'Categorizing & preparing candidates for review',
+  'Checking for price changes & duplicates',
 ];
 
 function formatResetTime(isoDate) {
@@ -49,8 +52,9 @@ export default function StatementScannerModal({
   onClose,
   onImport,
   currency = 'USD',
-  aiEnabled = false,
+  fxRates,
   scanQuota = null,
+  lastScanMeta = null,
   onQuotaUpdate,
 }) {
   const fileInputRef = useRef(null);
@@ -67,6 +71,15 @@ export default function StatementScannerModal({
   const [drafts, setDrafts] = useState([]);
   const [reviewFilter, setReviewFilter] = useState('recommended'); // recommended | all
   const [expandedEvidence, setExpandedEvidence] = useState(new Set());
+
+  const selectedMonthlyTotal = useMemo(() => {
+    return drafts
+      .filter((d) => selectedIds.has(d._tempId))
+      .reduce((sum, d) => {
+        const monthly = toMonthlyAmount(d.amount, d.cadence);
+        return sum + convertAmount(monthly, d.currency || currency, currency, fxRates);
+      }, 0);
+  }, [drafts, selectedIds, currency, fxRates]);
 
   if (!open) return null;
 
@@ -104,6 +117,7 @@ export default function StatementScannerModal({
   function hydrateReview(data) {
     const subs = (data.subscriptions || []).map((s, idx) => ({
       ...s,
+      currency: s.currency || currency,
       _tempId: `scan-${Date.now()}-${idx}`,
     }));
     const recommendedIds = subs.filter((s) => s.recommended !== false).map((s) => s._tempId);
@@ -207,8 +221,10 @@ export default function StatementScannerModal({
   function handleConfirmImport() {
     const chosen = drafts
       .filter((d) => selectedIds.has(d._tempId))
-      .map(({ _tempId, ...rest }) => ({
+      .map(({ _tempId, priceChange, isDuplicate, existingMatch, ...rest }) => ({
         ...rest,
+        amount: Math.max(0.01, Number(rest.amount) || 0),
+        currency: rest.currency || currency,
         id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         status: 'active',
         source: scanResult?.aiModelUsed ? 'ai-ocr' : 'statement-scan',
@@ -216,6 +232,9 @@ export default function StatementScannerModal({
     onImport(chosen, scanResult?.statementPeriod || null);
     handleClose();
   }
+
+  const priceHikeCount = drafts.filter((d) => d.priceChange && d.priceChange.diff > 0).length;
+  const duplicateCount = drafts.filter((d) => d.isDuplicate).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
@@ -231,7 +250,9 @@ export default function StatementScannerModal({
                 Statement Scanner
               </h2>
               <p className="text-xs text-zinc-400">
-                Upload a bank or card statement (PDF or spreadsheet) to detect recurring subscriptions
+                {lastScanMeta
+                  ? `Last scan: ${lastScanMeta.bankName} (${lastScanMeta.start} → ${lastScanMeta.end})`
+                  : 'Upload a bank or card statement (PDF or spreadsheet) to detect recurring subscriptions'}
               </p>
             </div>
           </div>
@@ -547,6 +568,18 @@ export default function StatementScannerModal({
                 </div>
               </div>
 
+              {(priceHikeCount > 0 || duplicateCount > 0) && (
+                <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    {priceHikeCount > 0 &&
+                      `${priceHikeCount} price increase${priceHikeCount === 1 ? '' : 's'} detected vs. your tracked subscriptions. `}
+                    {duplicateCount > 0 &&
+                      `${duplicateCount} potential duplicate charge${duplicateCount === 1 ? '' : 's'} flagged.`}
+                  </span>
+                </div>
+              )}
+
               {scanResult.warning && (
                 <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs">
                   {scanResult.warning}
@@ -629,7 +662,7 @@ export default function StatementScannerModal({
                             : 'bg-white/[0.015] border-white/[0.06] opacity-60'
                         }`}
                       >
-                        <div className="p-3.5 flex flex-wrap sm:flex-nowrap items-center gap-3">
+                        <div className="p-3.5 flex flex-wrap items-center gap-3">
                           <button
                             type="button"
                             onClick={() => toggleSelect(sub._tempId)}
@@ -645,11 +678,11 @@ export default function StatementScannerModal({
                           <BrandLogo name={sub.name} category={sub.category} size="md" />
 
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <input
                                 value={sub.name}
                                 onChange={(e) => updateDraft(sub._tempId, { name: e.target.value })}
-                                className="bg-transparent text-sm font-semibold text-zinc-100 focus:outline-none focus:bg-white/[0.06] rounded px-1 -ml-1"
+                                className="bg-transparent text-sm font-semibold text-zinc-100 focus:outline-none focus:bg-white/[0.06] rounded px-1 -ml-1 min-w-[120px]"
                               />
                               <span
                                 className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${catStyle.bg} ${catStyle.text} ${catStyle.border}`}
@@ -671,33 +704,56 @@ export default function StatementScannerModal({
                                   ? `Possible · ${sub.occurrencesCount}x`
                                   : `1-off · ${sub.occurrencesCount}x`}
                               </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-zinc-400">
-                              <span>{cadenceLabel(sub.cadence)}</span>
-                              <span>·</span>
-                              <span>Next renewal: {formatShortDate(sub.nextBillingDate)}</span>
-                              {sub.evidence?.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleEvidence(sub._tempId)}
-                                  className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                              {sub.priceChange && (
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[10px] font-mono-num px-2 py-0.5 rounded-full border ${
+                                    sub.priceChange.diff > 0
+                                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  }`}
+                                  title={`Previously ${formatCurrency(sub.priceChange.previousAmount, sub.priceChange.currency)}`}
                                 >
-                                  {expanded ? 'Hide evidence' : `View ${sub.evidence.length} matched charges`}
-                                  {expanded ? (
-                                    <ChevronUp className="w-3 h-3" />
-                                  ) : (
-                                    <ChevronDown className="w-3 h-3" />
-                                  )}
-                                </button>
+                                  <TrendingUp className="w-2.5 h-2.5" />
+                                  {sub.priceChange.diff > 0 ? '+' : ''}
+                                  {sub.priceChange.pctChange}%
+                                </span>
+                              )}
+                              {sub.isDuplicate && (
+                                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                  <Copy className="w-2.5 h-2.5" />
+                                  Duplicate
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-[11px] text-zinc-400">
+                              <span>Next: {formatShortDate(sub.nextBillingDate)}</span>
+                              {sub.evidence?.length > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleEvidence(sub._tempId)}
+                                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                                  >
+                                    {expanded ? 'Hide evidence' : `View ${sub.evidence.length} matched charges`}
+                                    {expanded ? (
+                                      <ChevronUp className="w-3 h-3" />
+                                    ) : (
+                                      <ChevronDown className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0 ml-auto">
+                          {/* Inline editable Category, Currency, Amount, Cadence */}
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
                             <select
+                              aria-label="Category"
                               value={sub.category}
                               onChange={(e) => updateDraft(sub._tempId, { category: e.target.value })}
-                              className="hidden sm:block text-[11px] bg-[#090B10] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-zinc-300 whitespace-nowrap shrink-0 focus:outline-none focus:border-emerald-500"
+                              className="text-[11px] bg-[#090B10] border border-white/[0.08] rounded-lg px-2 py-1.5 text-zinc-300 focus:outline-none focus:border-emerald-500"
                             >
                               {CATEGORIES.map((c) => (
                                 <option key={c} value={c}>
@@ -705,12 +761,45 @@ export default function StatementScannerModal({
                                 </option>
                               ))}
                             </select>
-                            <div className="text-right">
-                              <div className="text-sm font-semibold font-mono-num text-zinc-100">
-                                {formatCurrency(sub.amount, currency)}
-                              </div>
-                              <div className="text-[10px] text-zinc-500">/{sub.cadence}</div>
-                            </div>
+
+                            <select
+                              aria-label="Currency"
+                              value={sub.currency || currency}
+                              onChange={(e) => updateDraft(sub._tempId, { currency: e.target.value })}
+                              className="text-[11px] font-mono-num bg-[#090B10] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-zinc-300 focus:outline-none focus:border-emerald-500"
+                            >
+                              {CURRENCIES.map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.code}
+                                </option>
+                              ))}
+                            </select>
+
+                            <input
+                              aria-label="Amount"
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={sub.amount}
+                              onChange={(e) =>
+                                updateDraft(sub._tempId, {
+                                  amount: parseFloat(e.target.value) || 0,
+                                })
+                              }
+                              className="w-20 text-right text-xs font-semibold font-mono-num bg-[#090B10] border border-white/[0.08] rounded-lg px-2 py-1.5 text-zinc-100 focus:outline-none focus:border-emerald-500"
+                            />
+
+                            <select
+                              aria-label="Billing cycle"
+                              value={sub.cadence}
+                              onChange={(e) => updateDraft(sub._tempId, { cadence: e.target.value })}
+                              className="text-[11px] bg-[#090B10] border border-white/[0.08] rounded-lg px-2 py-1.5 text-zinc-300 focus:outline-none focus:border-emerald-500"
+                            >
+                              <option value="weekly">/wk</option>
+                              <option value="monthly">/mo</option>
+                              <option value="quarterly">/qtr</option>
+                              <option value="annual">/yr</option>
+                            </select>
                           </div>
                         </div>
 
@@ -730,7 +819,7 @@ export default function StatementScannerModal({
                                     {ev.narration}
                                   </span>
                                   <span className="text-zinc-100 shrink-0">
-                                    {formatCurrency(ev.amount, currency)}
+                                    {formatCurrency(ev.amount, sub.currency || currency)}
                                   </span>
                                 </div>
                               ))}
@@ -748,7 +837,7 @@ export default function StatementScannerModal({
 
         {/* Footer */}
         {stage === 'review' && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-white/[0.08] bg-[#0B0E15]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-white/[0.08] bg-[#0B0E15]">
             <button
               type="button"
               onClick={resetModal}
@@ -763,7 +852,14 @@ export default function StatementScannerModal({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed text-zinc-950 transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4 stroke-[2.5]" />
-              Load {selectedIds.size} Subscription{selectedIds.size === 1 ? '' : 's'}
+              <span>
+                Load {selectedIds.size} Subscription{selectedIds.size === 1 ? '' : 's'}
+                {selectedIds.size > 0 && (
+                  <span className="font-mono-num opacity-80">
+                    {' '}· {formatCurrency(selectedMonthlyTotal, currency)}/mo
+                  </span>
+                )}
+              </span>
             </button>
           </div>
         )}

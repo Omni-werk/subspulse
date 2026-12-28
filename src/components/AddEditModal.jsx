@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { CATEGORIES, getCurrency } from '../lib/format.js';
+import { CATEGORIES, CURRENCIES } from '../lib/format.js';
 
 function defaultNextMonthISO() {
   const d = new Date();
@@ -11,19 +11,19 @@ function defaultNextMonthISO() {
 export default function AddEditModal({ open, initial, currency = 'USD', onClose, onSave }) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
+  const [subCurrency, setSubCurrency] = useState(currency);
   const [cadence, setCadence] = useState('monthly');
   const [category, setCategory] = useState('Streaming');
   const [nextBillingDate, setNextBillingDate] = useState(defaultNextMonthISO());
   const [status, setStatus] = useState('active');
   const [notes, setNotes] = useState('');
 
-  const curr = getCurrency(currency);
-
   useEffect(() => {
     if (!open) return;
     if (initial) {
       setName(initial.name || '');
       setAmount(String(initial.amount ?? ''));
+      setSubCurrency(initial.currency || currency);
       setCadence(initial.cadence || 'monthly');
       setCategory(initial.category || 'Other');
       setNextBillingDate(initial.nextBillingDate || defaultNextMonthISO());
@@ -32,13 +32,14 @@ export default function AddEditModal({ open, initial, currency = 'USD', onClose,
     } else {
       setName('');
       setAmount('');
+      setSubCurrency(currency);
       setCadence('monthly');
       setCategory('Streaming');
       setNextBillingDate(defaultNextMonthISO());
       setStatus('active');
       setNotes('');
     }
-  }, [open, initial]);
+  }, [open, initial, currency]);
 
   if (!open) return null;
 
@@ -52,6 +53,7 @@ export default function AddEditModal({ open, initial, currency = 'USD', onClose,
       id: initial?.id || `sub-${Date.now()}`,
       name: name.trim(),
       amount: Math.round(parsed * 100) / 100,
+      currency: subCurrency,
       cadence,
       category,
       nextBillingDate,
@@ -90,11 +92,9 @@ export default function AddEditModal({ open, initial, currency = 'USD', onClose,
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1.5">
-                Amount ({curr.symbol})
-              </label>
+          <div className="grid grid-cols-12 gap-3">
+            <div className="col-span-5">
+              <label className="block text-xs text-zinc-400 mb-1.5">Amount</label>
               <input
                 type="number"
                 step="0.01"
@@ -103,15 +103,29 @@ export default function AddEditModal({ open, initial, currency = 'USD', onClose,
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="15.99"
-                className="w-full px-3.5 py-2.5 text-sm font-mono-num rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
+                className="w-full px-3 py-2.5 text-sm font-mono-num rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
               />
             </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1.5">Billing Cycle</label>
+            <div className="col-span-3">
+              <label className="block text-xs text-zinc-400 mb-1.5">Currency</label>
+              <select
+                value={subCurrency}
+                onChange={(e) => setSubCurrency(e.target.value)}
+                className="w-full px-2 py-2.5 text-sm font-mono-num rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 focus:outline-none focus:border-emerald-400"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-span-4">
+              <label className="block text-xs text-zinc-400 mb-1.5">Cycle</label>
               <select
                 value={cadence}
                 onChange={(e) => setCadence(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 focus:outline-none focus:border-emerald-400"
+                className="w-full px-2.5 py-2.5 text-sm rounded-xl bg-[#090B10] border border-white/[0.1] text-zinc-100 focus:outline-none focus:border-emerald-400"
               >
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
